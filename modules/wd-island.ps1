@@ -779,7 +779,7 @@ function Invoke-WdIslandClick {
             'ai'           { Enter-WdAiMode }
             'opt'          { Invoke-WdOptimizeAction }
             'focus'        { Toggle-WdFocus }
-            'settings'     { Open-WdSettings }
+            'settings'     { Set-WdIslandState (Get-WdIdleState); Open-WdSettings }
             'update'       { Invoke-WdUpdateAction }
             'otp'          { Set-WdIslandState 'otp' }
             'collapse'     { Set-WdIslandState (Get-WdIdleState) }

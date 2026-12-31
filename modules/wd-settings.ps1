@@ -617,20 +617,7 @@ function Open-WdSettings {
             $form.Controls.Add($pb)
             $pb.BringToFront()
         } catch { Write-WdLog ("brand lockup: " + $_.Exception.Message) }
-        $script:WdSettingsSaved = $false
-        $btnSave.Add_Click({ $script:WdSettingsSaved = $true; $form.Close() })
-        $btnCancel.Add_Click({ $script:WdSettingsSaved = $false; $form.Close() })
-
-        $form.Add_KeyDown({
-            param($s, $e)
-            if ($e.Handled -or $script:WdHotkeyCaptureKey) { return }
-            if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Escape) { $script:WdSettingsSaved = $false; $s.Close(); return }
-            if ($e.Control -and $e.KeyCode -eq [System.Windows.Forms.Keys]::S) { $script:WdSettingsSaved = $true; $s.Close() }
-        })
-
-        [void]$form.ShowDialog()
-
-        if ($script:WdSettingsSaved) {
+        $applyAll = {
             $cfg.ai.baseUrl = ([string]$tbUrl.Text).Trim()
             $cfg.ai.model = ([string]$tbModel.Text).Trim()
             $cfg.ai.apiKey = ([string]$tbKey.Text).Trim()
@@ -734,6 +721,38 @@ function Open-WdSettings {
             } catch { }
             Update-WdTrayMenu
         }
+
+        # 保存：立即应用配置，窗口保持打开，直到用户手动关闭
+        $doSave = {
+            & $applyAll
+            try {
+                $btnSave.Text = '已保存'
+                if ($script:WdSettingsSaveTimer) { try { $script:WdSettingsSaveTimer.Stop(); $script:WdSettingsSaveTimer.Dispose() } catch { } }
+                $script:WdSettingsSaveTimer = New-Object System.Windows.Forms.Timer
+                $script:WdSettingsSaveTimer.Interval = 1600
+                $script:WdSettingsSaveTimer.Add_Tick({
+                    try { $btnSave.Text = '保存' } catch { }
+                    try { $script:WdSettingsSaveTimer.Stop(); $script:WdSettingsSaveTimer.Dispose() } catch { }
+                    $script:WdSettingsSaveTimer = $null
+                })
+                $script:WdSettingsSaveTimer.Start()
+            } catch { }
+        }
+        $btnSave.Add_Click({ & $doSave })
+        $btnCancel.Add_Click({ $form.Close() })
+
+        $form.Add_KeyDown({
+            param($s, $e)
+            if ($e.Handled -or $script:WdHotkeyCaptureKey) { return }
+            if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Escape) { $s.Close(); return }
+            if ($e.Control -and $e.KeyCode -eq [System.Windows.Forms.Keys]::S) { & $doSave }
+        })
+        $form.Add_FormClosed({
+            try { if ($script:WdSettingsSaveTimer) { $script:WdSettingsSaveTimer.Stop(); $script:WdSettingsSaveTimer.Dispose() } } catch { }
+            $script:WdSettingsSaveTimer = $null
+        })
+
+        [void]$form.ShowDialog()
     } catch {
         Write-WdLog ("settings: " + $_.Exception.Message)
     } finally {

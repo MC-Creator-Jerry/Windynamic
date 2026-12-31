@@ -3,7 +3,7 @@
 
 if (-not $script:WdRoot) { $script:WdRoot = Split-Path -Parent $PSScriptRoot }
 
-$script:WdVersion = '2026.1231.1945'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
+$script:WdVersion = '2026.1231.1957'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
 $script:WdLogFile = Join-Path $script:WdRoot 'logs\windynamic.log'
 
 # ---------- logging ----------
