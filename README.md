@@ -2,7 +2,7 @@
 
 Windows 桌面小工具（PowerShell + WinForms 单进程，零第三方依赖）：灵动岛 + 桌面小组件 + 系统优化 + AI 助手（可操作电脑 + 看屏）+ 自动更新。
 
-首次发布：2026-12-31 ｜ 版本 `2026.1231.1957` ｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
+首次发布：2026-12-31 ｜ 版本 `2026.1231.2006` ｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
 
 > ⚠ **ARM64 版本说明**：`Windynamic-arm64.zip` 是面向 Windows on ARM 的实验性构建，**未在真实 ARM64 设备上完成实机测试**，使用后果需自行承担（详见下文「ARM64 版本」）。
 
@@ -121,7 +121,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Windynamic.ps1 -SmokeTest   
 - 无多屏定位 UI（灵动岛固定在主屏，小组件仅做越界拉回）。
 - ARM64 版本未实机测试。
 
-## 本次迭代（2026.1231.1957）：交互细节修复
+## 本次迭代（2026.1231.2006）：设置打开卡顿修复
+
+1. **打开设置不再卡顿**：此前「收起灵动岛」和「构建设置窗口」在同一次点击里执行，设置窗口几十个控件的同步构建堵住 UI 线程，岛屿收起动画冻在半路（截图表现为大尺寸空岛）。现在先播完收起动画（约 230ms），再由 320ms 一次性定时器构建设置窗口；模态期间岛屿计时器照常运行。
+2. `Stop-WdIsland` 增加 `$script:IslSettingsTimer` 清理。
+
+验证：lint 通过；`-SelfTest` 134/134；渲染 18 张；`-SmokeTest` exit 0。
+
+## 历史迭代（2026.1231.1957）：交互细节修复
 
 1. **灵动岛打开设置即回原尺寸**：在面板点「设置」后，灵动岛立刻收回到原始大小（不再保持展开面板态），设置窗口独立打开。
 2. **设置保存不关窗**：设置窗口点「保存」（或 Ctrl+S）后立即应用全部配置并写盘，按钮短暂显示「已保存」，窗口保持打开，可继续调整、再次保存；只有「取消」/ Esc / 右上角关闭才关窗口。

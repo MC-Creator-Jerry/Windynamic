@@ -130,3 +130,12 @@
 2. **保存不关窗**：应用配置逻辑从「ShowDialog 返回后按 saved 标志执行」重构为窗口内 `$applyAll` / `$doSave` 脚本块，保存（按钮或 Ctrl+S）立即执行并保留窗口；「取消」/ Esc 依旧直接关闭不保存。按钮用 1.6s 定时器反馈「已保存」，FormClosed 时清理定时器；`$script:WdSettingsSaved` 标志彻底移除。
 
 验证：lint 通过；`-SelfTest` 134/134；渲染 18 张；`-SmokeTest` exit 0。
+
+
+## 八、2026-12-31 第六轮（版本 2026.1231.2006）：设置打开卡顿修复
+
+用户实测反馈：点灵动岛「设置」后岛屿卡在中间尺寸一下（截图为大尺寸空岛，只画着收起态内容）。根因是第五轮把「收起灵动岛」与 `Open-WdSettings` 放进同一次点击：设置窗口 6 页签几十个控件的同步构建堵住 UI 线程，33ms 步进的尺寸插值动画（0.48 缓动，约 7 帧 ≈ 230ms）被冻在半路。
+
+修复：新增 `Start-WdDeferredSettings`——先 `Set-WdIslandState (Get-WdIdleState)` 播完收起动画，再用 320ms 一次性 `System.Windows.Forms.Timer`（`$script:IslSettingsTimer`，Tick 内自停自清理）触发 `Open-WdSettings`；ShowDialog 模态期间岛屿计时器照常派发，动画不再被堵。`Stop-WdIsland` 同步清理该定时器。托盘 → 设置 路径无岛屿动画，保持直开。
+
+验证：lint 通过；`-SelfTest` 134/134；渲染 18 张；`-SmokeTest` exit 0。

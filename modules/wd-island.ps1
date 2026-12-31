@@ -734,6 +734,22 @@ function Invoke-WdUpdateAction {
     } catch { Show-WdToast ('更新失败：' + $_.Exception.Message) }
 }
 
+function Start-WdDeferredSettings {
+    # 先让灵动岛收起动画播完（约 7 帧 / 230ms），再构建设置窗口；
+    # 设置窗口控件多、构建慢，若与动画同帧执行会把 UI 线程堵住，动画冻在半路。
+    try {
+        if ($script:IslSettingsTimer) { try { $script:IslSettingsTimer.Stop(); $script:IslSettingsTimer.Dispose() } catch { } }
+        $script:IslSettingsTimer = New-Object System.Windows.Forms.Timer
+        $script:IslSettingsTimer.Interval = 320
+        $script:IslSettingsTimer.Add_Tick({
+            try { $script:IslSettingsTimer.Stop(); $script:IslSettingsTimer.Dispose() } catch { }
+            $script:IslSettingsTimer = $null
+            Open-WdSettings
+        })
+        $script:IslSettingsTimer.Start()
+    } catch { Open-WdSettings }
+}
+
 function Invoke-WdIslandClick {
     param([int]$X, [int]$Y)
     $hit = Get-WdHit $X $Y
@@ -779,7 +795,7 @@ function Invoke-WdIslandClick {
             'ai'           { Enter-WdAiMode }
             'opt'          { Invoke-WdOptimizeAction }
             'focus'        { Toggle-WdFocus }
-            'settings'     { Set-WdIslandState (Get-WdIdleState); Open-WdSettings }
+            'settings'     { Set-WdIslandState (Get-WdIdleState); Start-WdDeferredSettings }
             'update'       { Invoke-WdUpdateAction }
             'otp'          { Set-WdIslandState 'otp' }
             'collapse'     { Set-WdIslandState (Get-WdIdleState) }
@@ -1245,6 +1261,8 @@ $script:IslLastTopCheck = [DateTime]::MinValue
 function Stop-WdIsland {
     Stop-WdGlow -Immediate $true
     try { if ($script:IslTimer) { $script:IslTimer.Stop() } } catch { }    try { if ($script:IslForm -and -not $script:IslForm.IsDisposed) { $script:IslForm.Close(); $script:IslForm.Dispose() } } catch { }
+    try { if ($script:IslSettingsTimer) { $script:IslSettingsTimer.Stop(); $script:IslSettingsTimer.Dispose() } } catch { }
+    $script:IslSettingsTimer = $null
     $script:IslForm = $null
     $script:IslHiddenFs = $false
     $script:IslGameMode = $false
