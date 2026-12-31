@@ -1,0 +1,510 @@
+﻿#requires -Version 5.1
+# Windynamic settings dialog (dot-sourced): 4 个页签（AI 助手 / 外观与行为 / 系统优化 / 关于与更新）。
+
+$script:WdSettingsOpen = $false
+
+function Get-WdSettingsPalette {
+    $th = $script:WdTheme
+    return @{
+        Fg    = [System.Drawing.Color]::FromArgb(255, 232, 238, 248)
+        Sub   = [System.Drawing.Color]::FromArgb(255, 148, 163, 184)
+        Accent = $th.Accent
+        Accent2 = $th.Accent2
+        BoxBg = [System.Drawing.Color]::FromArgb(255, 22, 30, 48)
+        PageBg = [System.Drawing.Color]::FromArgb(255, 13, 18, 31)
+        BtnBg = [System.Drawing.Color]::FromArgb(255, 30, 41, 66)
+        BtnHover = [System.Drawing.Color]::FromArgb(255, 44, 60, 96)
+        Track = [System.Drawing.Color]::FromArgb(255, 36, 46, 70)
+        Danger = $th.Danger
+    }
+}
+
+function Show-WdStartupViewer {
+    try {
+        $k = $script:WdScale
+        $pal = Get-WdSettingsPalette
+        $fg = $pal.Fg; $sub = $pal.Sub
+        $form = New-Object System.Windows.Forms.Form
+        $form.Text = 'Windynamic · 启动项（只读）'
+        $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+        $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+        $form.MaximizeBox = $false
+        $form.MinimizeBox = $false
+        $form.ShowInTaskbar = $false
+        $form.BackColor = $pal.PageBg
+        $form.ForeColor = $fg
+        $form.ClientSize = New-Object System.Drawing.Size([int](700 * $k), [int](446 * $k))
+        $form.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Point)
+        [void](Enable-WdDoubleBuffered $form)
+        $form.Add_HandleCreated({ try { Set-WdDarkTitleBar $form } catch { } })
+
+        $lblTitle = New-Object System.Windows.Forms.Label
+        $lblTitle.Text = '启动项（只读）'
+        $lblTitle.SetBounds([int](18 * $k), [int](10 * $k), [int](320 * $k), [int](28 * $k))
+        $lblTitle.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 13, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
+        $lblTitle.ForeColor = $fg
+        $form.Controls.Add($lblTitle)
+
+        $lv = New-Object System.Windows.Forms.ListView
+        $lv.SetBounds([int](16 * $k), [int](52 * $k), [int](668 * $k), [int](316 * $k))
+        $lv.View = [System.Windows.Forms.View]::Details
+        $lv.FullRowSelect = $true
+        $lv.GridLines = $false
+        $lv.BackColor = $pal.BoxBg
+        $lv.ForeColor = $fg
+        $lv.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+        [void]$lv.Columns.Add('名称', [int](190 * $k))
+        [void]$lv.Columns.Add('范围', [int](58 * $k))
+        [void]$lv.Columns.Add('命令', [int](400 * $k))
+        $items = Get-WdStartupItems
+        foreach ($it in $items) {
+            $li = New-Object System.Windows.Forms.ListViewItem([string]$it.Name)
+            [void]$li.SubItems.Add([string]$it.Scope)
+            [void]$li.SubItems.Add([string]$it.Command)
+            [void]$lv.Items.Add($li)
+        }
+        $form.Controls.Add($lv)
+
+        $lbl = New-Object System.Windows.Forms.Label
+        $lbl.Text = ('共 {0} 项 · 只读列表；禁用请到 任务管理器 → 启动应用' -f @($items).Count)
+        $lbl.SetBounds([int](16 * $k), [int](378 * $k), [int](420 * $k), [int](24 * $k))
+        $lbl.ForeColor = $sub
+        $form.Controls.Add($lbl)
+
+        $mkFlat = {
+            param([string]$Text, [single]$X, [single]$Y, [single]$W, [single]$H, [bool]$Primary)
+            $b = New-Object System.Windows.Forms.Button
+            $b.Text = $Text
+            $b.SetBounds([int]($X * $k), [int]($Y * $k), [int]($W * $k), [int]($H * $k))
+            $b.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+            $b.FlatAppearance.BorderSize = 0
+            $b.BackColor = $(if ($Primary) { $pal.Accent } else { $pal.BtnBg })
+            $b.ForeColor = $(if ($Primary) { $pal.PageBg } else { $fg })
+            $b.FlatAppearance.MouseOverBackColor = $(if ($Primary) { $pal.Accent2 } else { $pal.BtnHover })
+            $b.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $form.Controls.Add($b)
+            return $b
+        }
+        $b1 = & $mkFlat '打开任务管理器' 446 372 130 32 $false
+        $b1.Add_Click({ try { Start-Process 'taskmgr.exe' } catch { } })
+        $b2 = & $mkFlat '关闭' 586 372 98 32 $true
+        $b2.Add_Click({ $form.Close() })
+
+        [void]$form.ShowDialog()
+    } catch { Write-WdLog ("startup viewer: " + $_.Exception.Message) }
+}
+
+function Open-WdSettings {
+    if ($script:WdSettingsOpen) { return }
+    $script:WdSettingsOpen = $true
+    try {
+        $k = $script:WdScale
+        $th = $script:WdTheme
+        $cfg = $script:WdCfg
+        $pal = Get-WdSettingsPalette
+        $fg = $pal.Fg; $sub = $pal.Sub; $accent = $pal.Accent
+        $boxBg = $pal.BoxBg; $pageBg = $pal.PageBg; $btnBg = $pal.BtnBg
+
+        $form = New-Object System.Windows.Forms.Form
+        $form.Text = 'Windynamic 设置'
+        $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+        $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+        $form.MaximizeBox = $false
+        $form.MinimizeBox = $false
+        $form.ShowInTaskbar = $false
+        $form.BackColor = $pageBg
+        $form.ForeColor = $fg
+        $form.ClientSize = New-Object System.Drawing.Size([int](640 * $k), [int](610 * $k))
+        $form.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Point)
+        [void](Enable-WdDoubleBuffered $form)
+        $form.Add_HandleCreated({ try { Set-WdDarkTitleBar $form } catch { } })
+
+        $fTitle = New-Object System.Drawing.Font('Microsoft YaHei UI', 15, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
+        $fSmall = New-Object System.Drawing.Font('Microsoft YaHei UI', 8.5, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Point)
+        $fTab = New-Object System.Drawing.Font('Microsoft YaHei UI', 9.5, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Point)
+        $fTabSel = New-Object System.Drawing.Font('Microsoft YaHei UI', 9.5, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
+
+        # ===== 头部 =====
+        $lblTitle = New-Object System.Windows.Forms.Label
+        $lblTitle.Text = 'Windynamic 设置'
+        $lblTitle.SetBounds([int](20 * $k), [int](10 * $k), [int](320 * $k), [int](34 * $k))
+        $lblTitle.Font = $fTitle
+        $lblTitle.ForeColor = $fg
+        $lblTitle.BackColor = [System.Drawing.Color]::Transparent
+        $form.Controls.Add($lblTitle)
+
+        $lblVer = New-Object System.Windows.Forms.Label
+        $lblVer.Text = ('v' + $script:WdVersion)
+        $lblVer.SetBounds([int](486 * $k), [int](18 * $k), [int](134 * $k), [int](22 * $k))
+        $lblVer.Font = $fSmall
+        $lblVer.ForeColor = $sub
+        $lblVer.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+        $lblVer.BackColor = [System.Drawing.Color]::Transparent
+        $form.Controls.Add($lblVer)
+
+        $lblSub = New-Object System.Windows.Forms.Label
+        $lblSub.Text = '灵动岛 · 桌面小组件 · AI 助手 · 系统优化 · 自动更新'
+        $lblSub.SetBounds([int](22 * $k), [int](42 * $k), [int](480 * $k), [int](20 * $k))
+        $lblSub.Font = $fSmall
+        $lblSub.ForeColor = $sub
+        $lblSub.BackColor = [System.Drawing.Color]::Transparent
+        $form.Controls.Add($lblSub)
+
+        $form.Add_Paint({
+            param($s, $e)
+            try {
+                $g = $e.Graphics
+                $w = $s.ClientSize.Width
+                $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(90, $pal.BtnBg.R, $pal.BtnBg.G, $pal.BtnBg.B), 1)
+                $g.DrawLine($pen, [int](16 * $k), [int](68 * $k), ($w - [int](16 * $k)), [int](68 * $k))
+                $pen.Dispose()
+                $glow = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Rectangle([int](20 * $k), [int](66 * $k), [int](120 * $k), [int](3 * $k))), $pal.Accent, $pal.Accent2, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal)
+                $g.FillRectangle($glow, [int](20 * $k), [int](66 * $k), [int](120 * $k), [int](3 * $k))
+                $glow.Dispose()
+            } catch { }
+        })
+
+        # ===== 页签 =====
+        $tabs = New-Object System.Windows.Forms.TabControl
+        $tabs.SetBounds([int](16 * $k), [int](78 * $k), [int](608 * $k), [int](462 * $k))
+        $tabs.DrawMode = [System.Windows.Forms.TabDrawMode]::OwnerDrawFixed
+        $tabs.SizeMode = [System.Windows.Forms.TabSizeMode]::Fixed
+        $tabs.ItemSize = New-Object System.Drawing.Size([int](112 * $k), [int](34 * $k))
+        $tabs.Padding = New-Object System.Drawing.Point([int](14 * $k), [int](5 * $k))
+        $tabs.BackColor = $pageBg
+        $form.Controls.Add($tabs)
+        $tabs.Add_DrawItem({
+            param($s, $e)
+            try {
+                $g = $e.Graphics
+                $rect = $e.Bounds
+                $sel = ([int]$e.Index -eq [int]$tabs.SelectedIndex)
+                $bgB = New-Object System.Drawing.SolidBrush($pageBg)
+                $g.FillRectangle($bgB, $rect); $bgB.Dispose()
+                $txt = [string]$tabs.TabPages[[int]$e.Index].Text
+                $f = $(if ($sel) { $fTabSel } else { $fTab })
+                $tc = $(if ($sel) { $accent } else { $sub })
+                $tb = New-Object System.Drawing.SolidBrush($tc)
+                $sf = New-Object System.Drawing.StringFormat
+                $sf.Alignment = [System.Drawing.StringAlignment]::Center
+                $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+                $g.DrawString($txt, $f, $tb, (New-Object System.Drawing.RectangleF($rect.X, $rect.Y, $rect.Width, $rect.Height)), $sf)
+                $tb.Dispose(); $sf.Dispose()
+                if ($sel) {
+                    $ab = New-Object System.Drawing.SolidBrush($accent)
+                    $g.FillRectangle($ab, ($rect.X + [int](18 * $k)), ($rect.Bottom - [int](3 * $k)), ($rect.Width - [int](36 * $k)), [int](2.5 * $k))
+                    $ab.Dispose()
+                }
+            } catch { }
+        })
+
+        $mkPage = {
+            param([string]$Title)
+            $p = New-Object System.Windows.Forms.TabPage
+            $p.Text = $Title
+            $p.BackColor = $pageBg
+            $p.ForeColor = $fg
+            $tabs.Controls.Add($p)
+            return $p
+        }
+        $mkLabel = {
+            param($Parent, [string]$Text, [single]$X, [single]$Y, [single]$W, [single]$H, $Color, $Font, [string]$Align = 'MiddleLeft')
+            $l = New-Object System.Windows.Forms.Label
+            $l.Text = $Text
+            $l.SetBounds([int]($X * $k), [int]($Y * $k), [int]($W * $k), [int]($H * $k))
+            $l.ForeColor = $Color
+            if ($Font) { $l.Font = $Font }
+            $l.BackColor = [System.Drawing.Color]::Transparent
+            $l.TextAlign = [System.Drawing.ContentAlignment]::$Align
+            $Parent.Controls.Add($l)
+            return $l
+        }
+        $mkBox = {
+            param($Parent, [string]$Text, [single]$X, [single]$Y, [single]$W, [single]$H, [bool]$Multi = $false, [bool]$Pwd = $false)
+            $t = New-Object System.Windows.Forms.TextBox
+            $t.Text = $Text
+            $t.SetBounds([int]($X * $k), [int]($Y * $k), [int]($W * $k), [int]($H * $k))
+            $t.BackColor = $boxBg
+            $t.ForeColor = $fg
+            $t.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+            if ($Multi) { $t.Multiline = $true; $t.ScrollBars = 'Vertical'; $t.AcceptsReturn = $true; $t.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9.5, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Point) }
+            if ($Pwd) { $t.PasswordChar = '●' }
+            $Parent.Controls.Add($t)
+            return $t
+        }
+        $mkCheck = {
+            param($Parent, [string]$Text, [single]$X, [single]$Y, [bool]$Checked)
+            $c = New-Object System.Windows.Forms.CheckBox
+            $c.Text = $Text
+            $c.Checked = $Checked
+            $c.AutoSize = $true
+            $c.Location = New-Object System.Drawing.Point([int]($X * $k), [int]($Y * $k))
+            $c.ForeColor = $fg
+            $c.BackColor = [System.Drawing.Color]::Transparent
+            $Parent.Controls.Add($c)
+            return $c
+        }
+        $mkBtn = {
+            param($Parent, [string]$Text, [single]$X, [single]$Y, [single]$W, [single]$H, [bool]$Primary = $false)
+            $b = New-Object System.Windows.Forms.Button
+            $b.Text = $Text
+            $b.SetBounds([int]($X * $k), [int]($Y * $k), [int]($W * $k), [int]($H * $k))
+            $b.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+            $b.FlatAppearance.BorderSize = 0
+            $b.BackColor = $(if ($Primary) { $accent } else { $btnBg })
+            $b.ForeColor = $(if ($Primary) { $pageBg } else { $fg })
+            $b.FlatAppearance.MouseOverBackColor = $(if ($Primary) { $pal.Accent2 } else { $pal.BtnHover })
+            $b.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $Parent.Controls.Add($b)
+            return $b
+        }
+        $mkCombo = {
+            param($Parent, [single]$X, [single]$Y, [single]$W, [string[]]$Items, [int]$Selected)
+            $cb = New-Object System.Windows.Forms.ComboBox
+            $cb.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+            $cb.SetBounds([int]($X * $k), [int]($Y * $k), [int]($W * $k), [int](28 * $k))
+            $cb.BackColor = $boxBg
+            $cb.ForeColor = $fg
+            $cb.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+            foreach ($it in $Items) { [void]$cb.Items.Add($it) }
+            if ($Selected -ge 0 -and $Selected -lt $Items.Count) { $cb.SelectedIndex = $Selected } else { $cb.SelectedIndex = 0 }
+            $Parent.Controls.Add($cb)
+            return $cb
+        }
+        $mkNum = {
+            param($Parent, [single]$X, [single]$Y, [single]$W, [int]$Min, [int]$Max, [int]$Val)
+            $n = New-Object System.Windows.Forms.NumericUpDown
+            $n.SetBounds([int]($X * $k), [int]($Y * $k), [int]($W * $k), [int](26 * $k))
+            $n.Minimum = $Min; $n.Maximum = $Max; $n.Value = $Val
+            $n.BackColor = $boxBg; $n.ForeColor = $fg; $n.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+            $Parent.Controls.Add($n)
+            return $n
+        }
+
+        # ===== 页签 1：AI 助手 =====
+        $pAi = & $mkPage 'AI 助手'
+        $presets = Get-WdAiPresets
+        $presetNames = @('自定义') + @($presets | ForEach-Object { $_.Name })
+        $curPreset = 0
+        for ($i = 0; $i -lt $presets.Count; $i++) {
+            if ([string]$presets[$i].BaseUrl -eq [string]$cfg.ai.baseUrl) { $curPreset = $i + 1; break }
+        }
+        $null = & $mkLabel $pAi '服务预设' 18 18 108 26 $sub $null
+        $cbPreset = & $mkCombo $pAi 130 16 424 $presetNames $curPreset
+        $null = & $mkLabel $pAi 'API Base URL' 18 54 108 26 $sub $null
+        $tbUrl = & $mkBox $pAi ([string]$cfg.ai.baseUrl) 130 52 424 28
+        $null = & $mkLabel $pAi '模型' 18 90 108 26 $sub $null
+        $tbModel = & $mkBox $pAi ([string]$cfg.ai.model) 130 88 424 28
+        $null = & $mkLabel $pAi 'API Key' 18 126 108 26 $sub $null
+        $tbKey = & $mkBox $pAi ([string]$cfg.ai.apiKey) 130 124 424 28 $false $true
+        $null = & $mkLabel $pAi '系统提示词' 18 166 108 26 $sub $null
+        $tbPrompt = & $mkBox $pAi ([string]$cfg.ai.systemPrompt) 130 160 424 78 $true $false
+        $null = & $mkLabel $pAi '记忆轮数' 18 252 108 26 $sub $null
+        $numTurns = & $mkNum $pAi 130 250 72 1 20 ([Math]::Max(1, [int]$cfg.ai.maxTurns))
+        $null = & $mkLabel $pAi '连续对话最多携带的历史轮数（每轮 = 问 + 答）' 214 252 340 22 $sub $fSmall
+
+        $chkHistory = & $mkCheck $pAi '保存 AI 对话历史（本机 config\ai-history.json，最多保留 40 条，可删除/清空）' 18 286 ([bool]$cfg.ai.historyEnabled)
+        $chkAgent = & $mkCheck $pAi '允许 AI 调用工具操作电脑（鼠标 / 键盘 / 打开程序 / 打开网址 / 系统操作）' 18 314 ([bool]$cfg.ai.agent)
+        $chkVision = & $mkCheck $pAi '允许 AI 看屏幕（需要模型支持图片输入，如 gpt-4o-mini / qwen-vl / glm-4v）' 18 342 ([bool]$cfg.ai.vision)
+        $null = & $mkLabel $pAi "支持 DeepSeek / 通义千问 / Kimi / 智谱 / OpenAI 等 OpenAI 兼容接口。`nKey 与对话历史只保存在本机 config\ 目录，不会上传到除你填写的接口以外的任何地方；AI 的鼠标键盘操作仅在勾选工具权限后生效。" 18 372 540 38 $sub $fSmall
+
+        $cbPreset.Add_SelectedIndexChanged({
+            try {
+                $idx = $cbPreset.SelectedIndex
+                if ($idx -ge 1 -and $idx -le $presets.Count) {
+                    $p = $presets[$idx - 1]
+                    $tbUrl.Text = [string]$p.BaseUrl
+                    $tbModel.Text = [string]$p.Model
+                }
+            } catch { }
+        })
+
+        # ===== 页签 2：外观与行为 =====
+        $pUi = & $mkPage '外观与行为'
+        $null = & $mkLabel $pUi '主题色' 18 18 108 26 $sub $null
+        $themeItems = @('cyan', 'violet', 'amber', 'emerald')
+        $themeIdx = [Array]::IndexOf($themeItems, [string]$cfg.theme)
+        $cbTheme = & $mkCombo $pUi 130 16 160 $themeItems $(if ($themeIdx -lt 0) { 0 } else { $themeIdx })
+        $null = & $mkLabel $pUi '灵动岛位置' 18 54 108 26 $sub $null
+        $posIdx = $(if ([string]$cfg.island.position -eq 'bottom') { 1 } else { 0 })
+        $cbPos = & $mkCombo $pUi 130 52 160 @('屏幕顶部', '屏幕底部') $posIdx
+        $null = & $mkLabel $pUi '专注时长' 18 90 108 26 $sub $null
+        $numFocus = & $mkNum $pUi 130 88 72 1 180 ([Math]::Max(1, [int]$cfg.focus.minutes))
+        $null = & $mkLabel $pUi '分钟' 210 90 60 26 $sub $null
+
+        $chkAuto = & $mkCheck $pUi '开机自启动（用 wscript 无窗口启动）' 18 126 ([bool](Test-WdAutoStart))
+        $chkIsland = & $mkCheck $pUi '显示灵动岛' 18 154 ([bool]$cfg.island.enabled)
+        $chkWidgets = & $mkCheck $pUi '显示桌面小组件（固定在桌面层，可拖动，双击打开面板）' 18 182 ([bool]$cfg.widgets.enabled)
+        $chkCycle = & $mkCheck $pUi '收起态每 4 秒在「CPU/内存」与「实时网速」之间轮播' 18 210 ([bool]$cfg.island.compactCycle)
+        $chkFullscreen = & $mkCheck $pUi '游戏 / 全屏视频时自动收起到屏幕顶部小胶囊，并隐藏小组件与 AI 底部窗口' 18 238 ([bool]$cfg.island.autoHideFullscreen)
+        $chkFade = & $mkCheck $pUi '灵动岛被其他窗口压住且鼠标不在上面时自动半透明（移上去立刻恢复）' 18 266 ([bool]$cfg.island.smartFade)
+        $chkHotkeys = & $mkCheck $pUi '启用全局热键' 18 294 ([bool]$cfg.hotkeys.enabled)
+        $chkGlow = & $mkCheck $pUi 'AI 对话时屏幕四周显示流光特效（类 Apple Intelligence 氛围光）' 18 322 ([bool]$cfg.ai.glow)
+        $null = & $mkLabel $pUi '全局热键：Win+Shift+W AI 底部窗口 · Ctrl+Alt+I 面板 · Ctrl+Alt+Space AI · Ctrl+Alt+O 一键优化 · Ctrl+Alt+F 专注' 18 356 566 20 $sub $fSmall
+        $null = & $mkLabel $pUi '音乐播放时收起态自动变成音乐胶囊：点右侧图标切换播放/暂停，点胶囊其他区域展开面板。' 18 378 566 20 $sub $fSmall
+
+        # ===== 页签 3：系统优化 =====
+        $pOpt = & $mkPage '系统优化'
+        $null = & $mkLabel $pOpt '一键优化包含以下清理项（全部为安全项，不改注册表、不删文档）：' 18 16 540 24 $sub $fSmall
+        $chkTemp = & $mkCheck $pOpt '清理临时文件（%TEMP% 顶层文件，占用中的跳过）' 18 48 ([bool]$cfg.optimize.clearTemp)
+        $chkBrowser = & $mkCheck $pOpt '清理浏览器缓存（Edge / Chrome / Brave 的 Cache，浏览器运行时跳过）' 18 80 ([bool]$cfg.optimize.browserCache)
+        $chkThumb = & $mkCheck $pOpt '清理缩略图缓存（thumbcache_*.db，占用中的跳过）' 18 112 ([bool]$cfg.optimize.thumbCache)
+        $chkRecycle = & $mkCheck $pOpt '清空回收站（默认关闭，勾选后一键优化会清空回收站）' 18 144 ([bool]$cfg.optimize.emptyRecycleBin)
+        $chkMem = & $mkCheck $pOpt '释放内存（对各进程调用 EmptyWorkingSet，不杀进程）' 18 176 ([bool]$cfg.optimize.releaseMemory)
+        $chkAutoMem = & $mkCheck $pOpt '智能加速：内存占用 ≥ 90% 时自动释放（每 20 分钟最多一次）' 18 208 ([bool]$cfg.optimize.autoMemory)
+
+        $btnOptNow = & $mkBtn $pOpt '立即优化' 18 248 112 34 $true
+        $btnStartup = & $mkBtn $pOpt '查看启动项…' 142 248 124 34 $false
+        $lblOptResult = & $mkLabel $pOpt '' 18 294 530 52 $sub $fSmall
+        $null = & $mkLabel $pOpt "内存释放原理：通知系统回收进程工作集（进程继续运行，需要时可重新换入）。首次运行或刚开机时释放量看起来会偏大，属正常现象。" 18 356 540 38 $sub $fSmall
+
+        $btnOptNow.Add_Click({
+            try {
+                $lblOptResult.Text = '正在优化…'
+                $lblOptResult.Refresh()
+                $r = Invoke-WdOptimize
+                $lines = @()
+                $lines += ('临时文件 {0} 个（{1} MB）' -f $r.TempFiles, $r.TempMB)
+                $lines += ('浏览器缓存 {0} 个（{1} MB）{2}' -f $r.BrowserFiles, $r.BrowserMB, $(if (@($r.BrowserSkipped).Count -gt 0) { ' · 跳过 ' + (@($r.BrowserSkipped) -join '/') } else { '' }))
+                $lines += ('缩略图缓存 {0} 个（{1} MB）' -f $r.ThumbFiles, $r.ThumbMB)
+                $lines += ('释放内存 {0} MB' -f [int]$r.MemMB)
+                if ($r.Notes) { $lines += (@($r.Notes) -join '；') }
+                $lblOptResult.Text = ($lines -join "`n")
+            } catch { $lblOptResult.Text = ('优化失败：' + $_.Exception.Message) }
+        })
+        $btnStartup.Add_Click({ try { Show-WdStartupViewer } catch { } })
+
+        # ===== 页签 4：关于与更新 =====
+        $pAbout = & $mkPage '关于与更新'
+        $fBig = New-Object System.Drawing.Font('Microsoft YaHei UI', 14, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
+        $null = & $mkLabel $pAbout ('Windynamic  ' + $script:WdVersion) 18 14 460 34 $fg $fBig
+        $null = & $mkLabel $pAbout '灵动岛 · 桌面小组件 · 系统优化 · AI 助手 · 自动更新（PowerShell + WinForms，无第三方依赖）' 18 50 550 22 $sub $fSmall
+        try {
+            $info = Get-WdSystemInfo
+            $sysLines = @()
+            foreach ($kk in @($info.Keys)) { $sysLines += ([string]$kk + '：' + [string]$info[$kk]) }
+            $null = & $mkLabel $pAbout ($sysLines -join "`n") 18 80 560 122 $sub $fSmall
+        } catch { }
+        $chkUpdate = & $mkCheck $pAbout '启用自动更新（GitHub Releases；启动后静默检查一次）' 18 212 ([bool]$cfg.update.enabled)
+        $btnCheck = & $mkBtn $pAbout '检查更新' 18 248 112 34 $false
+        $lblUpd = & $mkLabel $pAbout '' 142 248 430 34 $sub $fSmall
+        $null = & $mkLabel $pAbout ('更新仓库：' + (Get-WdUpdateRepo) + "`n更新只覆盖程序文件，config/（你的设置、API Key 与 AI 历史）和 logs/ 永远保留；更新前自动备份旧文件到 %LOCALAPPDATA%\Windynamic\backup。`nARM64 设备会自动下载 Windynamic-arm64.zip（实验版，未做实机测试，详见产品站说明）。") 18 294 560 62 $sub $fSmall
+        if (Test-WdArm64) {
+            $null = & $mkLabel $pAbout '⚠ 当前运行的是 ARM64 实验构建：未在真实 ARM 设备上完成测试，使用后果需要自行承担。' 18 366 560 36 $pal.Danger $fSmall
+        }
+
+        $btnCheck.Add_Click({
+            try {
+                $lblUpd.Text = '正在检查更新…'
+                $lblUpd.Refresh()
+                $r = Invoke-WdCheckUpdate
+                $lblUpd.Text = $r.Message
+                if ($r.Status -eq 'available' -and $r.AssetUrl) {
+                    $ans = [System.Windows.Forms.MessageBox]::Show(
+                        ('发现新版本 {0}，现在下载并安装吗？' -f $r.Latest), 'Windynamic 更新',
+                        [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+                        $lblUpd.Text = '正在下载更新…'
+                        $lblUpd.Refresh()
+                        $a = Invoke-WdApplyUpdate $r.AssetUrl
+                        if ($a.ok) {
+                            $lblUpd.Text = '更新完成，重启后生效'
+                            Restart-WdApp
+                            Stop-WdApp
+                        } else { $lblUpd.Text = $a.message }
+                    }
+                }
+            } catch { $lblUpd.Text = ('检查失败：' + $_.Exception.Message) }
+        })
+
+        # ===== 底部按钮 + 品牌 =====
+        $btnSave = & $mkBtn $form '保存' 424 558 100 36 $true
+        $btnCancel = & $mkBtn $form '取消' 534 558 88 36 $false
+        try {
+            $brand = New-WdBrandLockupBitmap ([single](32 * $k)) 0.92
+            $pb = New-Object System.Windows.Forms.PictureBox
+            $pb.BackColor = [System.Drawing.Color]::Transparent
+            $pb.Image = $brand.Bitmap
+            $pb.Size = New-Object System.Drawing.Size([int]$brand.W, [int]$brand.H)
+            $pb.Location = New-Object System.Drawing.Point([int](20 * $k), [int]([Math]::Round(576 * $k - $brand.H / 2.0)))
+            $pb.TabStop = $false
+            $form.Controls.Add($pb)
+            $pb.BringToFront()
+        } catch { Write-WdLog ("brand lockup: " + $_.Exception.Message) }
+        $script:WdSettingsSaved = $false
+        $btnSave.Add_Click({ $script:WdSettingsSaved = $true; $form.Close() })
+        $btnCancel.Add_Click({ $script:WdSettingsSaved = $false; $form.Close() })
+
+        $form.Add_KeyDown({
+            param($s, $e)
+            if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Escape) { $script:WdSettingsSaved = $false; $s.Close() }
+        })
+
+        [void]$form.ShowDialog()
+
+        if ($script:WdSettingsSaved) {
+            $cfg.ai.baseUrl = ([string]$tbUrl.Text).Trim()
+            $cfg.ai.model = ([string]$tbModel.Text).Trim()
+            $cfg.ai.apiKey = ([string]$tbKey.Text).Trim()
+            $cfg.ai.systemPrompt = [string]$tbPrompt.Text
+            $cfg.ai.maxTurns = [int]$numTurns.Value
+            $cfg.ai.historyEnabled = [bool]$chkHistory.Checked
+            $cfg.ai.agent = [bool]$chkAgent.Checked
+            $cfg.ai.vision = [bool]$chkVision.Checked
+            $cfg.theme = [string]$cbTheme.SelectedItem
+            $cfg.island.position = $(if ($cbPos.SelectedIndex -eq 1) { 'bottom' } else { 'top' })
+            $cfg.focus.minutes = [int]$numFocus.Value
+            $cfg.island.enabled = [bool]$chkIsland.Checked
+            $cfg.widgets.enabled = [bool]$chkWidgets.Checked
+            $cfg.island.compactCycle = [bool]$chkCycle.Checked
+            $cfg.island.autoHideFullscreen = [bool]$chkFullscreen.Checked
+            $cfg.island.smartFade = [bool]$chkFade.Checked
+            $cfg.hotkeys.enabled = [bool]$chkHotkeys.Checked
+            $cfg.ai.glow = [bool]$chkGlow.Checked
+            $cfg.update.enabled = [bool]$chkUpdate.Checked
+            $cfg.optimize.clearTemp = [bool]$chkTemp.Checked
+            $cfg.optimize.browserCache = [bool]$chkBrowser.Checked
+            $cfg.optimize.thumbCache = [bool]$chkThumb.Checked
+            $cfg.optimize.emptyRecycleBin = [bool]$chkRecycle.Checked
+            $cfg.optimize.releaseMemory = [bool]$chkMem.Checked
+            $cfg.optimize.autoMemory = [bool]$chkAutoMem.Checked
+            try { Save-WdConfig $cfg } catch { Write-WdLog ("config save: " + $_.Exception.Message) }
+
+            $script:WdTheme = Get-WdTheme $cfg.theme
+            [void](Set-WdAutoStart ([bool]$chkAuto.Checked))
+            try {
+                if (-not [bool]$cfg.ai.glow) { Stop-WdGlow -Immediate $true }
+                else { Update-WdAiGlowMode }
+            } catch { }
+
+            if ($cfg.island.enabled) {
+                if (-not $script:IslForm -or $script:IslForm.IsDisposed) { Start-WdIsland }
+                else {
+                    $script:IslForm.BackColor = $script:WdTheme.BgBottom
+                    $script:IslDimDirty = $false
+                    $script:IslLastGeoKey = ''
+                    Apply-WdIslandGeometry
+                    $script:IslForm.Invalidate()
+                }
+                if ($script:IslAiBox) { $script:IslAiBox.BackColor = $script:WdTheme.Card; $script:IslAiBox.ForeColor = $script:WdTheme.Text }
+            } else { Stop-WdIsland }
+
+            if ($cfg.widgets.enabled) {
+                if (-not (Test-WdWidgetsVisible)) { Start-WdWidgets }
+                else { $script:WdgForm.BackColor = $script:WdTheme.BgBottom; $script:WdgForm.Invalidate() }
+            } else { Stop-WdWidgets }
+
+            if ($script:DockForm -and -not $script:DockForm.IsDisposed) {
+                $script:DockForm.BackColor = $script:WdTheme.BgBottom
+                if ($script:DockInput) { $script:DockInput.BackColor = $script:WdTheme.Card; $script:DockInput.ForeColor = $script:WdTheme.Text }
+                $script:DockForm.Invalidate()
+            }
+            try { Register-WdHotkeys } catch { }
+            Update-WdTrayMenu
+        }
+    } catch {
+        Write-WdLog ("settings: " + $_.Exception.Message)
+    } finally {
+        $script:WdSettingsOpen = $false
+    }
+}

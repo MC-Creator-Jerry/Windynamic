@@ -1,0 +1,6 @@
+config/settings.json
+config/ai-history.json
+logs/
+tests/render_out/
+tools/_probe*
+__pycache__/

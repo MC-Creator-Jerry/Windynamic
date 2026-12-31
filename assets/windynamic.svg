@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#121B2E"/><stop offset="1" stop-color="#05070D"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.25" cy="0.15" r="0.75">
+      <stop offset="0" stop-color="#38BDF8" stop-opacity="0.22"/><stop offset="1" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cap" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#253352"/><stop offset="1" stop-color="#0A101E"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#38BDF8"/><stop offset="1" stop-color="#7C6CF6"/>
+    </linearGradient>
+    <filter id="blur" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="112" fill="url(#glow)"/>
+  <rect x="98" y="188" width="316" height="140" rx="70" fill="#38BDF8" opacity="0.45" filter="url(#blur)"/>
+  <rect x="102" y="190" width="308" height="140" rx="70" fill="url(#cap)" stroke="#6EBEEB" stroke-opacity="0.66" stroke-width="2"/>
+  <circle cx="160" cy="260" r="22" fill="url(#bar)"/>
+  <rect x="198" y="230" width="146" height="20" rx="10" fill="url(#bar)"/>
+  <rect x="198" y="250" width="96" height="20" rx="10" fill="url(#bar)"/>
+  <rect x="198" y="270" width="120" height="20" rx="10" fill="url(#bar)"/>
+</svg>

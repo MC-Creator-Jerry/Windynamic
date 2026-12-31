@@ -1,0 +1,43 @@
+{
+  "ai": {
+    "model": "glm-4-flash",
+    "systemPrompt": "你是 Windynamic 桌面助手，回答简洁、直接、可执行，全部用中文。",
+    "apiKey": "",
+    "glow": true,
+    "baseUrl": "https://open.bigmodel.cn/api/paas/v4",
+    "maxTurns": 6
+  },
+  "focus": {
+    "minutes": 25
+  },
+  "island": {
+    "topMargin": 10,
+    "enabled": true,
+    "autoCollapseMs": 1200,
+    "position": "top",
+    "autoHideFullscreen": true,
+    "compactCycle": true
+  },
+  "widgets": {
+    "y": -1,
+    "enabled": true,
+    "x": -1
+  },
+  "optimize": {
+    "autoMemory": false,
+    "releaseMemory": true,
+    "clearTemp": true,
+    "thumbCache": true,
+    "emptyRecycleBin": false,
+    "browserCache": true
+  },
+  "theme": "cyan",
+  "hotkeys": {
+    "enabled": true
+  },
+  "update": {
+    "checkOnStart": true,
+    "repo": "MC-Creator-Jerry/Windynamic",
+    "enabled": true
+  }
+}
