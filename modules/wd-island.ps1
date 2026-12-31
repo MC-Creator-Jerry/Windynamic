@@ -31,6 +31,7 @@ $script:IslLastFsCheck = [DateTime]::MinValue
 $script:IslDimTarget = 255
 $script:IslLayered = $false
 $script:IslLastCoverCheck = [DateTime]::MinValue
+$script:IslLastTopCheck = [DateTime]::MinValue
 $script:IslDimDirty = $false
 $script:IslAiSuggest = @('查一下电脑状态', '打开记事本', '写一段元旦祝福')
 
@@ -788,6 +789,51 @@ function Get-WdIslandVisualSig {
     return ('{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}' -f $script:IslState, [int]($script:IslCur.W * 4), [int]($script:IslCur.H * 4), $script:IslTime, $script:IslHover, [int]$script:IslCompactAlt, $snapSig, $mediaSig, $foc, $ai, $script:IslToast, [int]$script:IslGameMode)
 }
 
+function Update-WdFullscreenMode {
+    # 全屏 / 游戏检测（每 500ms 最多一次）；与灵动岛是否存在解耦，返回 $true 表示游戏模式状态发生变化
+    try {
+        $now = Get-Date
+        if (($now - $script:IslLastFsCheck).TotalMilliseconds -lt 500) { return $false }
+        $script:IslLastFsCheck = $now
+        $f = $script:IslForm
+        if ($f -and $f.IsDisposed) { $f = $null }
+        if (-not [bool]$script:WdCfg.island.autoHideFullscreen) {
+            if (-not $script:IslGameMode) { return $false }
+            $script:IslGameMode = $false
+            try { if (Get-Command Set-WdWidgetsGameHidden -ErrorAction SilentlyContinue) { Set-WdWidgetsGameHidden $false } } catch { }
+            if ($f) { try { Update-WdIslandTarget } catch { } }
+            return $true
+        }
+        $own = [IntPtr]::Zero
+        if ($f) { try { $own = $f.Handle } catch { } }
+        $fs = $false
+        try {
+            if ((Initialize-WdNative) -and ('WdNative' -as [type])) {
+                $fs = [WdNative]::IsFullscreenForeground($own, [uint32]$PID)
+            }
+        } catch { }
+        if ($fs -eq $script:IslGameMode) { return $false }
+        $script:IslGameMode = $fs
+        if ($fs) {
+            if ($f) {
+                try {
+                    if ($script:IslState -eq 'panel' -or $script:IslState -eq 'toast' -or $script:IslState -eq 'ai') {
+                        Set-WdIslandState (Get-WdIdleState)
+                    }
+                } catch { }
+            }
+            try { if (Get-Command Hide-WdAiDock -ErrorAction SilentlyContinue) { Hide-WdAiDock } } catch { }
+            try { if (Get-Command Set-WdWidgetsGameHidden -ErrorAction SilentlyContinue) { Set-WdWidgetsGameHidden $true } } catch { }
+            Write-WdLog 'game mode on: island -> top mini pill, widgets hidden'
+        } else {
+            try { if (Get-Command Set-WdWidgetsGameHidden -ErrorAction SilentlyContinue) { Set-WdWidgetsGameHidden $false } } catch { }
+            Write-WdLog 'game mode off'
+        }
+        if ($f) { try { Update-WdIslandTarget } catch { } }
+        return $true
+    } catch { return $false }
+}
+
 function Update-WdIsland {
     try {
         $f = $script:IslForm
@@ -882,38 +928,8 @@ function Update-WdIsland {
         }
 
         # 游戏 / 全屏应用：自动收起到顶部小胶囊，隐藏小组件与底部 AI 窗口；退出后自动恢复
-        if ([bool]$script:WdCfg.island.autoHideFullscreen) {
-            if (($now - $script:IslLastFsCheck).TotalMilliseconds -ge 500) {
-                $script:IslLastFsCheck = $now
-                $fs = $false
-                try {
-                    if ((Initialize-WdNative) -and ('WdNative' -as [type])) {
-                        $fs = [WdNative]::IsFullscreenForeground($f.Handle, [uint32]$PID)
-                    }
-                } catch { }
-                if ($fs -ne $script:IslGameMode) {
-                    $script:IslGameMode = $fs
-                    if ($fs) {
-                        if ($script:IslState -eq 'panel' -or $script:IslState -eq 'toast' -or $script:IslState -eq 'ai') {
-                            Set-WdIslandState (Get-WdIdleState)
-                        }
-                        try { if (Get-Command Hide-WdAiDock -ErrorAction SilentlyContinue) { Hide-WdAiDock } } catch { }
-                        try { if (Get-Command Set-WdWidgetsGameHidden -ErrorAction SilentlyContinue) { Set-WdWidgetsGameHidden $true } } catch { }
-                        Write-WdLog 'game mode on: island -> top mini pill, widgets hidden'
-                    } else {
-                        try { if (Get-Command Set-WdWidgetsGameHidden -ErrorAction SilentlyContinue) { Set-WdWidgetsGameHidden $false } } catch { }
-                        Write-WdLog 'game mode off'
-                    }
-                    Update-WdIslandTarget
-                    $redraw = $true
-                }
-            }
-        } elseif ($script:IslGameMode) {
-            $script:IslGameMode = $false
-            try { if (Get-Command Set-WdWidgetsGameHidden -ErrorAction SilentlyContinue) { Set-WdWidgetsGameHidden $false } } catch { }
-            Update-WdIslandTarget
-            $redraw = $true
-        }
+        # 检测逻辑在 Update-WdFullscreenMode 里，灵动岛关闭时主循环仍会调用它，所以小组件和底部窗口照样避让
+        if (Update-WdFullscreenMode) { $redraw = $true }
 
         # 智能半透明：收起态胶囊被其他程序窗口压住、且鼠标不在胶囊上时自动变半透明，鼠标移上来立刻恢复
         if ([bool]$script:WdCfg.island.smartFade -and ($script:IslState -eq 'compact' -or $script:IslState -eq 'focus')) {
@@ -943,6 +959,20 @@ function Update-WdIsland {
             try {
                 [WdNative]::SetLayeredAlpha($f.Handle, [byte]$script:IslDimTarget)
                 if ($script:IslDimTarget -lt 255) { $script:IslLayered = $true }
+            } catch { }
+        }
+
+        # 置顶守护：全屏程序 / 资源管理器重启后可能把灵动岛挤下去，定期确认并恢复置顶
+        if (-not $script:IslLastTopCheck -or (($now - $script:IslLastTopCheck).TotalMilliseconds -ge 1600)) {
+            $script:IslLastTopCheck = $now
+            try {
+                if ($f.Visible -and -not $script:IslGameMode) {
+                    $h = $f.Handle
+                    if ($h -ne [IntPtr]::Zero -and -not [WdNative]::IsTopMost($h)) {
+                        [void][WdNative]::BringTopMost($h)
+                        Write-WdLog 'island topmost restored'
+                    }
+                }
             } catch { }
         }
 
@@ -1076,6 +1106,7 @@ function Start-WdIsland {
     $script:IslDimDirty = $false
     $script:IslLastFsCheck = [DateTime]::MinValue
     $script:IslLastCoverCheck = [DateTime]::MinValue
+$script:IslLastTopCheck = [DateTime]::MinValue
     $script:IslLastGeoKey = ''
     $script:IslLastSig = ''
     $script:IslLastRefresh = [DateTime]::MinValue

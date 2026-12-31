@@ -18,6 +18,7 @@ Check 'config nested optimize keys' ($cfg.optimize.ContainsKey('clearTemp') -and
 Check 'config new optimize keys' ($cfg.optimize.ContainsKey('browserCache') -and $cfg.optimize.ContainsKey('thumbCache') -and $cfg.optimize.ContainsKey('autoMemory'))
 Check 'config new island keys' ($cfg.island.ContainsKey('position') -and $cfg.island.ContainsKey('compactCycle') -and $cfg.island.ContainsKey('autoHideFullscreen'))
 Check 'config new focus/hotkeys' ($cfg.focus.ContainsKey('minutes') -and $cfg.hotkeys.ContainsKey('enabled'))
+Check 'config hotkey bindings default' ($cfg.hotkeys.ContainsKey('bindings') -and [string]$cfg.hotkeys.bindings.AiDock -eq 'Win+Shift+W' -and [string]$cfg.hotkeys.bindings.Panel -eq 'Ctrl+Alt+I')
 Check 'config ai maxTurns' ([int]$cfg.ai.maxTurns -ge 1)
 Check 'config ai glow key' ($cfg.ai.ContainsKey('glow'))
 Check 'brand assets exist' ((Test-Path -LiteralPath (Join-Path $script:WdRoot 'assets\brand-phantalcon.png')) -and (Test-Path -LiteralPath (Join-Path $script:WdRoot 'assets\brand-blade.png')))
@@ -157,6 +158,25 @@ $hkDock = $hk | Where-Object { $_.Id -eq 1025 } | Select-Object -First 1
 Check 'hotkey 1025 Win+Shift+W' ($null -ne $hkDock -and [int]$hkDock.Vk -eq 0x57 -and [uint32]$hkDock.Mods -eq 0x000C)
 Check 'hotkey 1021 panel' (@($hk | Where-Object { $_.Id -eq 1021 -and [int]$_.Vk -eq 0x49 }).Count -eq 1)
 Check 'hotkey names mention keys' ([string]$hkDock.Name -like '*Win+Shift+W*')
+$spA = ConvertTo-WdHotkeySpec 'ctrl+shift+1'
+Check 'hotkey parse canonical' ($spA.Ok -and [int]$spA.Vk -eq 0x31 -and [uint32]$spA.Mods -eq 0x0006 -and [string]$spA.Label -eq 'Ctrl+Shift+1')
+$spB = ConvertTo-WdHotkeySpec 'Win+F12'
+Check 'hotkey parse Win+F12' ($spB.Ok -and [int]$spB.Vk -eq 0x7B -and [uint32]$spB.Mods -eq 0x0008 -and [string]$spB.Label -eq 'Win+F12')
+$spE = ConvertTo-WdHotkeySpec ''
+Check 'hotkey parse empty unbound' ((-not $spE.Ok) -and [string]$spE.Error -eq '')
+Check 'hotkey parse rejects' ((-not (ConvertTo-WdHotkeySpec 'W').Ok) -and (-not (ConvertTo-WdHotkeySpec 'Ctrl+Alt+Foo').Ok) -and (-not (ConvertTo-WdHotkeySpec 'Ctrl+Alt').Ok))
+Check 'hotkey key names' ((Get-WdHotkeyNameFromKeyCode 0x57) -eq 'W' -and (Get-WdHotkeyNameFromKeyCode 0x7B) -eq 'F12' -and (Get-WdHotkeyNameFromKeyCode 0x20) -eq 'Space' -and (Get-WdHotkeyNameFromKeyCode 0x01) -eq '')
+$hkSavedCfg = $script:WdCfg
+$script:WdCfg = @{ hotkeys = @{ enabled = $true; bindings = @{ Panel = 'Ctrl+Shift+1'; Ai = ''; AiDock = 'Win+Shift+W'; Optimize = 'Ctrl+Alt+O'; Focus = 'Ctrl+Alt+F' } } }
+$hb = Get-WdHotkeyBindings
+Check 'hotkey bindings custom/cleared' ([string]$hb['Panel'] -eq 'Ctrl+Shift+1' -and [string]$hb['Ai'] -eq '' -and [string]$hb['AiDock'] -eq 'Win+Shift+W')
+$hm2 = @(Get-WdHotkeyMap)
+$hmPanel = $hm2 | Where-Object { $_.Key -eq 'Panel' } | Select-Object -First 1
+$hmAi = $hm2 | Where-Object { $_.Key -eq 'Ai' } | Select-Object -First 1
+Check 'hotkey map follows binding' ([int]$hmPanel.Vk -eq 0x31 -and [uint32]$hmPanel.Mods -eq 0x0006 -and $hmPanel.Enabled -eq $true -and $hmAi.Enabled -eq $false)
+Check 'hotkey menu suffix' ((Get-WdHotkeyMenuSuffix 'Panel') -eq '  (Ctrl+Shift+1)' -and (Get-WdHotkeyMenuSuffix 'Ai') -eq '')
+$script:WdCfg = $hkSavedCfg
+Check 'hotkey bindings restored' ((Get-WdHotkeyBindings)['Ai'] -eq 'Ctrl+Alt+Space')
 
 # --- AI tool specs / agent + vision gates ---
 $specApp = Get-WdAiToolSpec 'open_app'
@@ -222,7 +242,46 @@ for ($i = 0; $i -lt 5; $i++) { Start-WdAiNewSession; Add-WdAiHistoryMessage 'use
 $sess = Get-WdAiSessions
 Check 'history max limit enforced' ($sess.Count -eq 3 -and [string]$sess[0].title -eq '会话4')
 Clear-WdAiSessions
+# 损坏 JSON 自愈：备份坏文件并从空列表开始
+Set-Content -LiteralPath $tmpHist -Value '{ this is not valid json' -Encoding UTF8
+$script:AiSessions = $null
+$sess = Get-WdAiSessions
+$brokenFiles = @(Get-ChildItem -LiteralPath (Split-Path -Parent $tmpHist) -Filter ((Split-Path -Leaf $tmpHist) + '.broken-*.json') -ErrorAction SilentlyContinue)
+Check 'history corrupt self-heal' ($sess.Count -eq 0 -and $brokenFiles.Count -ge 1 -and -not (Test-Path -LiteralPath $tmpHist))
+foreach ($bf in $brokenFiles) { Remove-Item -LiteralPath $bf.FullName -Force -ErrorAction SilentlyContinue }
 Remove-Item -LiteralPath $tmpHist -Force -ErrorAction SilentlyContinue
+
+# --- AI 按键护栏 / 工具边界 ---
+Check 'ai key guard blocks win+l' ((Test-WdAiKeyBlocked -Parts @('win', 'l') -Vk 0x4C) -eq $true)
+Check 'ai key guard blocks win+u' ((Test-WdAiKeyBlocked -Parts @('win', 'u') -Vk 0x55) -eq $true)
+Check 'ai key guard allows normal keys' ((Test-WdAiKeyBlocked -Parts @('ctrl', 'c') -Vk 0x43) -eq $false -and (Test-WdAiKeyBlocked -Parts @('win', 'e') -Vk 0x45) -eq $false)
+
+# --- 窗口 / 原生 / 几何稳定性 ---
+$nativeOk = Initialize-WdNative
+Check 'native init for guard tests' ($nativeOk -eq $true)
+if ($nativeOk) {
+    Check 'native IsTopMost zero handle' ([bool][WdNative]::IsTopMost([IntPtr]::Zero) -eq $false)
+}
+$oldScale = $script:WdScale
+if (-not $script:WdScale) { $script:WdScale = 1.0 }
+$script:WdCfg = @{ widgets = @{ x = 99999; y = 99999 } }
+$wb = Get-WdWidgetsBounds
+$wa0 = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+Check 'widgets bounds clamped on screen' ($wb.W -gt 0 -and $wb.H -gt 0 -and $wb.X -ge $wa0.Left -and $wb.Y -ge $wa0.Top -and ($wb.X + $wb.W) -le $wa0.Right -and ($wb.Y + $wb.H) -le $wa0.Bottom)
+$script:WdCfg = $savedCfg
+$script:WdScale = $oldScale
+Check 'fullscreen check decoupled function exists' ([bool](Get-Command Update-WdFullscreenMode -ErrorAction SilentlyContinue))
+
+# --- 日志轮转 ---
+$tmpLog = Join-Path $env:TEMP ('wd_log_' + [Guid]::NewGuid().ToString('N') + '.log')
+$oldLogPath = $script:WdLogFile
+Set-Content -LiteralPath $tmpLog -Value ('x' * 1100000) -Encoding ASCII
+$script:WdLogFile = $tmpLog
+Write-WdLog 'rotate-test-entry'
+Check 'log rotation archives old file' ((Test-Path -LiteralPath ($tmpLog + '.old')) -and (Test-Path -LiteralPath $tmpLog) -and ((Get-Item -LiteralPath $tmpLog).Length -lt 4096) -and ((Get-Content -LiteralPath $tmpLog -Raw -Encoding UTF8) -match 'rotate-test-entry'))
+Remove-Item -LiteralPath $tmpLog -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath ($tmpLog + '.old') -Force -ErrorAction SilentlyContinue
+$script:WdLogFile = $oldLogPath
 $script:WdCfg = $savedCfg
 $script:WdHistoryPath = Join-Path $script:WdRoot 'config\ai-history.json'
 

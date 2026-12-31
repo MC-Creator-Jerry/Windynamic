@@ -45,6 +45,9 @@ if ($SelfTest) {
     . (Join-Path $script:WdRoot 'modules\wd-update.ps1')
     . (Join-Path $script:WdRoot 'modules\wd-media.ps1')
     . (Join-Path $script:WdRoot 'modules\wd-hotkeys.ps1')
+    . (Join-Path $script:WdRoot 'modules\wd-island.ps1')
+    . (Join-Path $script:WdRoot 'modules\wd-widgets.ps1')
+    . (Join-Path $script:WdRoot 'modules\wd-tray.ps1')
     . (Join-Path $script:WdRoot 'tests\selftest.ps1')
     exit $script:SelftestExit
 }
@@ -121,6 +124,10 @@ $script:WdSignalTimer.Add_Tick({
         if ($script:WdInstanceEvents['Panel'] -and $script:WdInstanceEvents['Panel'].WaitOne(0)) { Show-WdIslandPanel }
         if ($script:WdInstanceEvents['AiDock'] -and $script:WdInstanceEvents['AiDock'].WaitOne(0)) { Show-WdAiDock 'chat' }
         if ($script:AiBusy -and $script:AiJob) { [void](Update-WdAiWork) }
+        # 灵动岛关闭时，全屏 / 游戏避让仍要生效（收小组件与底部 AI 窗口）
+        if (-not ($script:IslForm -and -not $script:IslForm.IsDisposed)) {
+            if (Get-Command Update-WdFullscreenMode -ErrorAction SilentlyContinue) { [void](Update-WdFullscreenMode) }
+        }
     } catch { }
 })
 $script:WdSignalTimer.Start()

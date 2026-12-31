@@ -79,3 +79,23 @@
 9. **配置新增**：`island.smartFade`、`island.fadeAlpha`、`ai.historyEnabled`、`ai.historyMax`、`ai.agent`、`ai.vision`、`ai.maxToolRounds`、`ai.toolDelayMs`。
 
 验证：lint 全部通过；`-SelfTest` 97/97；离屏渲染 16 张（新增 AI 欢迎态、游戏小胶囊、底部窗口 chat/welcome/history）目检通过；`-SmokeTest` 退出码 0（含底部窗口 chat/history 显示与隐藏）；本机 `Win+Shift+W` 被占用，日志显示回退 `Win+Shift+K` 注册成功。
+
+## 六、2026-12-31 第三轮：快捷键设置 + 10 轮自检优化（版本 2026.1231.1450）
+
+新增能力：
+- **快捷键自定义**：`wd-hotkeys.ps1` 重写为「绑定表」模型（`hotkeys.bindings`），`Get-WdHotkeyItems` / `ConvertTo-WdHotkeySpec` / `Get-WdHotkeyKeyTable` / `Get-WdHotkeyNameFromKeyCode` / `Format-WdHotkeyLabel` / `Get-WdHotkeyBindings` / `Get-WdHotkeyMap` / `Get-WdHotkeyMenuSuffix` / `Get-WdHotkeySummaryText`；设置窗口新增第 3 个页签「快捷键」（5 行录制框 + 清除 + 恢复默认 + 状态提示），`KeyPreview` + 原生 `GetAsyncKeyState` 识别 Win 修饰键，捕获冲突自动交换绑定，保存后 `Register-WdHotkeys` 立即生效，注册失败弹窗列出并提示；AI 底部窗口被占用仍自动回退候选键，其余动作自定义键失败时回退默认键；托盘菜单文案（面板 / AI 底部窗口 / 一键优化 / 专注）全部随绑定与回退结果同步。
+- 自测新增 9 项（热键解析/规范化/拒绝非法、按键名映射、绑定读取与禁用、菜单后缀），合计 **116 项**。
+
+10 轮扫描 / 对比优化（逐条对应代码）：
+1. **小屏 / 高缩放对话框适配**（对比 Quicker / uTools 等设置页可缩放）：`Limit-WdDialogToScreen` 按主屏工作区裁剪 640×610 与 700×446 对话框，超出时改 Sizable + MaximizeBox + AutoScroll；设置支持 Ctrl+S 保存。
+2. **日志轮转**（对比 TrafficMonitor / Rainmeter 日志策略）：`Write-WdLog` 超 1 MB 归档 `.old`，保留 1 份。
+3. **历史损坏自愈**（对比 uTools 等本地数据容错）：`Get-WdAiSessions` 解析失败自动备份为 `.broken-时间戳.json` 并空历史继续；自测覆盖。
+4. **AI 错误提示**（对比 通义千问 / Cherry Studio）：HTTP 状态与常见异常翻译为中文操作建议。
+5. **全屏避让解耦**：抽出 `Update-WdFullscreenMode`，灵动岛关闭时主循环也调用（`Windynamic.ps1` 300ms 信号定时器），小组件与底部窗口在游戏 / 全屏视频时照样避让。
+6. **置顶守护**：`WdNative.IsTopMost` + 每 1.6s 检查，失去置顶自动 `BringTopMost` 并写日志。
+7. **小组件位置自适应**：`Update-WdWidgets` 2s 周期校验 `Get-WdWidgetsBounds`，被拖出屏幕或分辨率变化后自动拉回。
+8. **AI 工具边界**：`Test-WdAiKeyBlocked` 拦截 Win+L / Win+U / Ctrl+Alt+Del；`mouse_drag` 增加虚拟桌面范围校验；自测覆盖。
+9. **托盘菜单完善**：新增「重启 Windynamic」「产品站 · v版本号」；热键文案同步。
+10. **发布**：版本 `2026.1231.1450`，README / 产品站 / Release / 产品清单同步，重新打包 x64 与 ARM64 实验包。
+
+验证：lint 通过；`-SelfTest` 116/116；离屏渲染 16 张通过；`-SmokeTest` 退出码 0（设置快捷键录制由探针脚本在真实窗口中验证：录制 Ctrl+Shift+1、冲突交换、Esc 取消、Backspace 清除、无修饰键拒绝、保存写盘后还原配置）。

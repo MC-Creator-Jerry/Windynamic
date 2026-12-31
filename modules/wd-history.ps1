@@ -47,6 +47,14 @@ function Get-WdAiSessions {
         }
     } catch {
         Write-WdLog ("history read failed: " + $_.Exception.Message)
+        # 文件损坏自愈：把坏文件改名备份后从空列表开始，不阻塞 AI 使用，也不直接删掉用户数据
+        try {
+            if (Test-Path -LiteralPath $script:WdHistoryPath) {
+                $bak = $script:WdHistoryPath + '.broken-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.json'
+                Move-Item -LiteralPath $script:WdHistoryPath -Destination $bak -Force -ErrorAction Stop
+                Write-WdLog ('history corrupted file backed up: ' + $bak)
+            }
+        } catch { }
     }
     $script:AiSessions = $list
     return ,$list

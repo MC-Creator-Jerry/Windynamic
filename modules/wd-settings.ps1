@@ -1,7 +1,8 @@
 ﻿#requires -Version 5.1
-# Windynamic settings dialog (dot-sourced): 4 个页签（AI 助手 / 外观与行为 / 系统优化 / 关于与更新）。
+# Windynamic settings dialog (dot-sourced): 5 个页签（AI 助手 / 外观与行为 / 快捷键 / 系统优化 / 关于与更新）。
 
 $script:WdSettingsOpen = $false
+$script:WdHotkeyCaptureKey = ''
 
 function Get-WdSettingsPalette {
     $th = $script:WdTheme
@@ -19,6 +20,27 @@ function Get-WdSettingsPalette {
     }
 }
 
+function Limit-WdDialogToScreen {
+    # 小屏 / 高缩放适配：把对话框限制在屏幕工作区内，超出部分可滚动，避免底部按钮跑到屏幕外
+    param($Form, [int]$WantW, [int]$WantH)
+    try {
+        $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+        $pad = [int](16 * $script:WdScale)
+        $cw = [Math]::Min($WantW, [Math]::Max([int](420 * $script:WdScale), $wa.Width - $pad))
+        $ch = [Math]::Min($WantH, [Math]::Max([int](300 * $script:WdScale), $wa.Height - $pad))
+        $clamped = ($cw -lt $WantW -or $ch -lt $WantH)
+        if ($clamped) {
+            try { $Form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::Sizable } catch { }
+            try { $Form.MaximizeBox = $true } catch { }
+        }
+        $Form.ClientSize = New-Object System.Drawing.Size($cw, $ch)
+        if ($clamped) {
+            $Form.AutoScroll = $true
+            $Form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+        }
+    } catch { }
+}
+
 function Show-WdStartupViewer {
     try {
         $k = $script:WdScale
@@ -33,7 +55,7 @@ function Show-WdStartupViewer {
         $form.ShowInTaskbar = $false
         $form.BackColor = $pal.PageBg
         $form.ForeColor = $fg
-        $form.ClientSize = New-Object System.Drawing.Size([int](700 * $k), [int](446 * $k))
+        Limit-WdDialogToScreen $form ([int](700 * $k)) ([int](446 * $k))
         $form.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Point)
         [void](Enable-WdDoubleBuffered $form)
         $form.Add_HandleCreated({ try { Set-WdDarkTitleBar $form } catch { } })
@@ -114,8 +136,9 @@ function Open-WdSettings {
         $form.ShowInTaskbar = $false
         $form.BackColor = $pageBg
         $form.ForeColor = $fg
-        $form.ClientSize = New-Object System.Drawing.Size([int](640 * $k), [int](610 * $k))
+        Limit-WdDialogToScreen $form ([int](640 * $k)) ([int](610 * $k))
         $form.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Point)
+        $form.KeyPreview = $true
         [void](Enable-WdDoubleBuffered $form)
         $form.Add_HandleCreated({ try { Set-WdDarkTitleBar $form } catch { } })
 
@@ -340,10 +363,93 @@ function Open-WdSettings {
         $chkFade = & $mkCheck $pUi '灵动岛被其他窗口压住且鼠标不在上面时自动半透明（移上去立刻恢复）' 18 266 ([bool]$cfg.island.smartFade)
         $chkHotkeys = & $mkCheck $pUi '启用全局热键' 18 294 ([bool]$cfg.hotkeys.enabled)
         $chkGlow = & $mkCheck $pUi 'AI 对话时屏幕四周显示流光特效（类 Apple Intelligence 氛围光）' 18 322 ([bool]$cfg.ai.glow)
-        $null = & $mkLabel $pUi '全局热键：Win+Shift+W AI 底部窗口 · Ctrl+Alt+I 面板 · Ctrl+Alt+Space AI · Ctrl+Alt+O 一键优化 · Ctrl+Alt+F 专注' 18 356 566 20 $sub $fSmall
+        $null = & $mkLabel $pUi (Get-WdHotkeySummaryText) 18 356 566 20 $sub $fSmall
         $null = & $mkLabel $pUi '音乐播放时收起态自动变成音乐胶囊：点右侧图标切换播放/暂停，点胶囊其他区域展开面板。' 18 378 566 20 $sub $fSmall
 
-        # ===== 页签 3：系统优化 =====
+        # ===== 页签 3：快捷键 =====
+        $pKey = & $mkPage '快捷键'
+        $null = & $mkLabel $pKey '点击下面的输入框，然后直接按下想要的组合键（至少包含 Ctrl / Alt / Shift / Win 之一）' 18 12 566 22 $sub $fSmall
+        $null = & $mkLabel $pKey '录制中按 Esc 取消；按 Backspace / Delete 清除绑定；与其它动作冲突时自动交换。保存后立即生效。' 18 32 566 22 $sub $fSmall
+        $hkItems = Get-WdHotkeyItems
+        $hkValues = Get-WdHotkeyBindings
+        $hkBoxes = @{}
+        $hkNotes = @{}
+        $script:WdHotkeyCaptureKey = ''
+        $hkHint = & $mkLabel $pKey '' 18 282 566 22 $accent $fSmall
+        $hkRefresh = {
+            foreach ($it in $hkItems) {
+                $key = [string]$it.Key
+                $bx = $hkBoxes[$key]
+                if (-not $bx) { continue }
+                if ($script:WdHotkeyCaptureKey -eq $key) { continue }
+                $v = [string]$hkValues[$key]
+                $bx.Text = $(if ($v) { $v } else { '未设置' })
+                $bx.ForeColor = $(if ($v) { $accent } else { $sub })
+                $nt = $hkNotes[$key]
+                if ($nt) {
+                    if (-not $v) { $nt.Text = '未绑定'; $nt.ForeColor = $sub }
+                    elseif ($v -eq [string]$it.Default) { $nt.Text = '默认'; $nt.ForeColor = $sub }
+                    else { $nt.Text = '自定义'; $nt.ForeColor = $accent }
+                }
+            }
+        }
+        for ($i = 0; $i -lt $hkItems.Count; $i++) {
+            $it = $hkItems[$i]
+            $key = [string]$it.Key
+            $y = 66 + $i * 44
+            $null = & $mkLabel $pKey ([string]$it.Label) 18 $y 148 30 $fg $null
+            $bx = New-Object System.Windows.Forms.TextBox
+            $bx.SetBounds([int](172 * $k), [int](($y + 1) * $k), [int](250 * $k), [int](30 * $k))
+            $bx.ReadOnly = $true
+            $bx.TextAlign = [System.Windows.Forms.HorizontalAlignment]::Center
+            $bx.BackColor = $boxBg
+            $bx.ForeColor = $fg
+            $bx.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+            $bx.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9.5, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
+            $bx.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $bx.TabStop = $false
+            $bx.Tag = $key
+            $pKey.Controls.Add($bx)
+            $hkBoxes[$key] = $bx
+            $nt = & $mkLabel $pKey '' 430 $y 88 30 $sub $fSmall 'MiddleCenter'
+            $hkNotes[$key] = $nt
+            $btnClr = & $mkBtn $pKey '清除' 522 $y 54 28 $false
+            $btnClr.Tag = $key
+            $btnClr.Add_Click({
+                param($s, $e)
+                try {
+                    $key2 = [string]$s.Tag
+                    if ($script:WdHotkeyCaptureKey -eq $key2) { $script:WdHotkeyCaptureKey = '' }
+                    $hkValues[$key2] = ''
+                    $hkHint.Text = '已清除该动作的绑定（保存后生效）'
+                    & $hkRefresh
+                } catch { }
+            })
+            $bx.Add_Click({
+                param($s, $e)
+                try {
+                    if ($script:WdHotkeyCaptureKey) { & $hkRefresh }
+                    $key2 = [string]$s.Tag
+                    $script:WdHotkeyCaptureKey = $key2
+                    $s.Text = '请按下组合键…'
+                    $s.ForeColor = $accent
+                    $hkHint.Text = '正在录制：直接按下组合键（Esc 取消，Backspace / Delete 清除）'
+                } catch { }
+            })
+        }
+        $btnHkReset = & $mkBtn $pKey '恢复默认' 18 316 104 32 $false
+        $btnHkReset.Add_Click({
+            try {
+                foreach ($it in $hkItems) { $hkValues[[string]$it.Key] = [string]$it.Default }
+                $script:WdHotkeyCaptureKey = ''
+                $hkHint.Text = '已恢复为默认快捷键（保存后生效）'
+                & $hkRefresh
+            } catch { }
+        })
+        $null = & $mkLabel $pKey "全局热键在任何程序前台时都会响应。`n若组合键已被系统或其它软件占用，保存后会提示注册失败并尽可能回退；AI 底部窗口被占用时会自动改用候选组合键。" 140 312 444 44 $sub $fSmall
+        & $hkRefresh
+
+        # ===== 页签 4：系统优化 =====
         $pOpt = & $mkPage '系统优化'
         $null = & $mkLabel $pOpt '一键优化包含以下清理项（全部为安全项，不改注册表、不删文档）：' 18 16 540 24 $sub $fSmall
         $chkTemp = & $mkCheck $pOpt '清理临时文件（%TEMP% 顶层文件，占用中的跳过）' 18 48 ([bool]$cfg.optimize.clearTemp)
@@ -374,7 +480,7 @@ function Open-WdSettings {
         })
         $btnStartup.Add_Click({ try { Show-WdStartupViewer } catch { } })
 
-        # ===== 页签 4：关于与更新 =====
+        # ===== 页签 5：关于与更新 =====
         $pAbout = & $mkPage '关于与更新'
         $fBig = New-Object System.Drawing.Font('Microsoft YaHei UI', 14, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
         $null = & $mkLabel $pAbout ('Windynamic  ' + $script:WdVersion) 18 14 460 34 $fg $fBig
@@ -417,6 +523,63 @@ function Open-WdSettings {
             } catch { $lblUpd.Text = ('检查失败：' + $_.Exception.Message) }
         })
 
+        # ===== 快捷键录制（KeyPreview，整窗生效） =====
+        $form.Add_KeyDown({
+            param($s, $e)
+            try {
+                $capKey = [string]$script:WdHotkeyCaptureKey
+                if (-not $capKey) { return }
+                $e.Handled = $true
+                $e.SuppressKeyPress = $true
+                $kc = [int]$e.KeyCode
+                # 单独按下修饰键：继续等待真正的按键
+                if ($kc -eq 16 -or $kc -eq 17 -or $kc -eq 18 -or $kc -eq 91 -or $kc -eq 92 -or ($kc -ge 160 -and $kc -le 165)) { return }
+                $mods = [uint32]0
+                if ($e.Control) { $mods = $mods -bor 0x0002 }
+                if ($e.Alt) { $mods = $mods -bor 0x0001 }
+                if ($e.Shift) { $mods = $mods -bor 0x0004 }
+                try {
+                    if (([int][WdNative]::GetAsyncKeyState(0x5B)) -band 0x8000) { $mods = $mods -bor 0x0008 }
+                    if (([int][WdNative]::GetAsyncKeyState(0x5C)) -band 0x8000) { $mods = $mods -bor 0x0008 }
+                } catch { }
+                $keyName = Get-WdHotkeyNameFromKeyCode $kc
+                # 不带修饰键的 Esc：取消录制
+                if ($kc -eq 27 -and $mods -eq 0) {
+                    $script:WdHotkeyCaptureKey = ''
+                    $hkHint.Text = '已取消录制'
+                    & $hkRefresh
+                    return
+                }
+                # 不带修饰键的 Backspace / Delete：清除绑定
+                if (($kc -eq 8 -or $kc -eq 46) -and $mods -eq 0) {
+                    $hkValues[$capKey] = ''
+                    $script:WdHotkeyCaptureKey = ''
+                    $hkHint.Text = '已清除该动作的绑定（保存后生效）'
+                    & $hkRefresh
+                    return
+                }
+                if ($mods -eq 0) { $hkHint.Text = '至少需要一个修饰键：Ctrl / Alt / Shift / Win'; return }
+                if (-not $keyName) { $hkHint.Text = '这个按键不支持作为全局热键，请换一个'; return }
+                $label = Format-WdHotkeyLabel $mods $keyName
+                $prev = [string]$hkValues[$capKey]
+                $other = ''
+                foreach ($k2 in @($hkValues.Keys)) {
+                    if ([string]$k2 -ne $capKey -and [string]$hkValues[$k2] -eq $label) { $other = [string]$k2; break }
+                }
+                if ($other) {
+                    $hkValues[$other] = $prev
+                    $otherName = $other
+                    foreach ($it in $hkItems) { if ([string]$it.Key -eq $other) { $otherName = [string]$it.Label } }
+                    $hkHint.Text = ('“' + $label + '” 已被「' + $otherName + '」占用，已自动交换绑定')
+                } else {
+                    $hkHint.Text = ('已录制：' + $label + '（保存后生效）')
+                }
+                $hkValues[$capKey] = $label
+                $script:WdHotkeyCaptureKey = ''
+                & $hkRefresh
+            } catch { }
+        })
+
         # ===== 底部按钮 + 品牌 =====
         $btnSave = & $mkBtn $form '保存' 424 558 100 36 $true
         $btnCancel = & $mkBtn $form '取消' 534 558 88 36 $false
@@ -437,7 +600,9 @@ function Open-WdSettings {
 
         $form.Add_KeyDown({
             param($s, $e)
-            if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Escape) { $script:WdSettingsSaved = $false; $s.Close() }
+            if ($e.Handled -or $script:WdHotkeyCaptureKey) { return }
+            if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Escape) { $script:WdSettingsSaved = $false; $s.Close(); return }
+            if ($e.Control -and $e.KeyCode -eq [System.Windows.Forms.Keys]::S) { $script:WdSettingsSaved = $true; $s.Close() }
         })
 
         [void]$form.ShowDialog()
@@ -460,6 +625,16 @@ function Open-WdSettings {
             $cfg.island.autoHideFullscreen = [bool]$chkFullscreen.Checked
             $cfg.island.smartFade = [bool]$chkFade.Checked
             $cfg.hotkeys.enabled = [bool]$chkHotkeys.Checked
+            $hkSave = @{}
+            foreach ($it in $hkItems) {
+                $v = ([string]$hkValues[[string]$it.Key]).Trim()
+                if ($v) {
+                    $sp = ConvertTo-WdHotkeySpec $v
+                    if ($sp.Ok) { $v = [string]$sp.Label } else { $v = [string]$it.Default }
+                }
+                $hkSave[[string]$it.Key] = $v
+            }
+            $cfg.hotkeys.bindings = $hkSave
             $cfg.ai.glow = [bool]$chkGlow.Checked
             $cfg.update.enabled = [bool]$chkUpdate.Checked
             $cfg.optimize.clearTemp = [bool]$chkTemp.Checked
@@ -499,12 +674,33 @@ function Open-WdSettings {
                 if ($script:DockInput) { $script:DockInput.BackColor = $script:WdTheme.Card; $script:DockInput.ForeColor = $script:WdTheme.Text }
                 $script:DockForm.Invalidate()
             }
-            try { Register-WdHotkeys } catch { }
+            try {
+                Register-WdHotkeys
+                if ([bool]$cfg.hotkeys.enabled) {
+                    $bad = @()
+                    foreach ($it in $hkItems) {
+                        $v = [string]$hkSave[[string]$it.Key]
+                        if (-not $v) { continue }
+                        $st = $script:WdHotkeyStatus[[string]$it.Key]
+                        if ($st -and -not [bool]$st.Ok) { $bad += ([string]$it.Label + ' (' + $v + ')') }
+                    }
+                    if (@($bad).Count -gt 0) {
+                        [void][System.Windows.Forms.MessageBox]::Show(
+                            ("以下快捷键注册失败（可能被系统或其他程序占用），请重新录制：`n" + (@($bad) -join "`n")), 'Windynamic 快捷键',
+                            [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                    } elseif ($script:WdHotkeyDockFallback) {
+                        [void][System.Windows.Forms.MessageBox]::Show(
+                            ('AI 底部窗口的组合键被占用，已自动回退为 ' + [string]$script:WdHotkeyDockLabel + '。'), 'Windynamic 快捷键',
+                            [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
+                    }
+                }
+            } catch { }
             Update-WdTrayMenu
         }
     } catch {
         Write-WdLog ("settings: " + $_.Exception.Message)
     } finally {
+        $script:WdHotkeyCaptureKey = ''
         $script:WdSettingsOpen = $false
     }
 }

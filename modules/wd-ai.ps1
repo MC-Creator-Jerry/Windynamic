@@ -255,8 +255,20 @@ function Start-WdAiChat {
         } catch {
             $detail = ''
             try { if ($_.ErrorDetails -and $_.ErrorDetails.Message) { $detail = [string]$_.ErrorDetails.Message } } catch { }
+            $rawMsg = [string]$_.Exception.Message
+            $status = 0
+            try { if ($_.Exception.Response -and $_.Exception.Response.StatusCode) { $status = [int]$_.Exception.Response.StatusCode } } catch { }
+            $hint = ''
+            if ($status -eq 401 -or $rawMsg -match '\b401\b|Unauthorized|invalid_api_key|Incorrect API key') { $hint = 'API Key 无效或未填写，请到 设置 → AI 助手 检查' }
+            elseif ($status -eq 402 -or $rawMsg -match '\b402\b|Insufficient|余额不足') { $hint = '账号额度不足，请到服务商控制台充值' }
+            elseif ($status -eq 403 -or $rawMsg -match '\b403\b|Forbidden') { $hint = '没有访问权限：检查 API Key 权限或该模型是否已开通' }
+            elseif ($status -eq 404 -or $rawMsg -match '\b404\b|Not Found') { $hint = '接口地址或模型名不存在：检查 Base URL（通常以 /v1 结尾）和模型名' }
+            elseif ($status -eq 429 -or $rawMsg -match '\b429\b|rate limit|Too Many') { $hint = '请求过于频繁或额度用尽，请稍后再试' }
+            elseif ($status -ge 500 -or $rawMsg -match '\b50[0234]\b|Service Unavailable|Bad Gateway') { $hint = '服务商暂时不可用，请稍后重试' }
+            elseif ($rawMsg -match 'timed out|超时|Timeout|任务已取消|operation was canceled') { $hint = '请求超时或已取消：检查网络，或换用响应更快的模型' }
+            elseif ($rawMsg -match 'resolve|Unable to connect|无法连接|远程名称|No such host') { $hint = '网络连接失败：检查 Base URL、代理设置或网络' }
             if ($detail.Length -gt 400) { $detail = $detail.Substring(0, 400) + '…' }
-            $msg = '请求失败：' + $_.Exception.Message
+            $msg = '请求失败：' + $(if ($hint) { $hint + '（' + $rawMsg + '）' } else { $rawMsg })
             if ($detail) { $msg += ' ｜ ' + $detail }
             return @{ ok = $false; text = $msg; toolCalls = @() }
         }
@@ -499,6 +511,18 @@ function Get-WdAiKeyVkMap {
     return $m
 }
 
+function Test-WdAiKeyBlocked {
+    # AI 按键安全护栏：不允许模拟会让用户被锁在系统外的组合键
+    param([string[]]$Parts, [int]$Vk)
+    $low = @()
+    foreach ($p in @($Parts)) { $low += ([string]$p).ToLowerInvariant() }
+    $hasWin = ($low -contains 'win' -or $low -contains 'windows')
+    if ($hasWin -and ($Vk -eq 0x4C -or $Vk -eq 0x55)) { return $true }
+    $hasCtrl = ($low -contains 'ctrl' -or $low -contains 'control')
+    if ($hasCtrl -and ($low -contains 'alt') -and $Vk -eq 0x2E) { return $true }
+    return $false
+}
+
 function Invoke-WdAiTool {
     param([string]$Name, $Arguments)
     $a = @{}
@@ -556,6 +580,10 @@ function Invoke-WdAiTool {
             }
             'mouse_drag' {
                 $x1 = [int]$a['x1']; $y1 = [int]$a['y1']; $x2 = [int]$a['x2']; $y2 = [int]$a['y2']
+                $vr = [System.Windows.Forms.SystemInformation]::VirtualScreen
+                if ($x1 -lt $vr.Left -or $x1 -ge $vr.Right -or $y1 -lt $vr.Top -or $y1 -ge $vr.Bottom -or $x2 -lt $vr.Left -or $x2 -ge $vr.Right -or $y2 -lt $vr.Top -or $y2 -ge $vr.Bottom) {
+                    return (New-WdAiToolResult $false ('拖动坐标超出屏幕范围：虚拟桌面 {0}..{1} × {2}..{3}' -f $vr.Left, ($vr.Right - 1), $vr.Top, ($vr.Bottom - 1)))
+                }
                 [void][WdNative]::MoveCursor($x1, $y1)
                 Start-Sleep -Milliseconds 80
                 [WdNative]::MouseButton($false, $true)
@@ -603,6 +631,9 @@ function Invoke-WdAiTool {
                     }
                 }
                 if ($null -eq $vk) { return (New-WdAiToolResult $false ('无法识别的按键组合：' + $spec)) }
+                if (Test-WdAiKeyBlocked -Parts $parts -Vk ([int]$vk)) {
+                    return (New-WdAiToolResult $false '出于安全考虑，已阻止 Win+L（锁屏）、Win+U（辅助功能）或 Ctrl+Alt+Del 等系统级按键，请让用户手动操作')
+                }
                 $modArr = [byte[]]@($mods | ForEach-Object { [byte]$_ })
                 [WdNative]::SendKeyCombo($modArr, [byte]$vk)
                 return (New-WdAiToolResult $true ('已按键 ' + $spec))

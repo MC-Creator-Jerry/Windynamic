@@ -3,7 +3,7 @@
 
 if (-not $script:WdRoot) { $script:WdRoot = Split-Path -Parent $PSScriptRoot }
 
-$script:WdVersion = '2026.1231.1345'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
+$script:WdVersion = '2026.1231.1450'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
 $script:WdLogFile = Join-Path $script:WdRoot 'logs\windynamic.log'
 
 # ---------- logging ----------
@@ -12,6 +12,17 @@ function Write-WdLog {
     try {
         $dir = Split-Path -Parent $script:WdLogFile
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        # 日志轮转：超过 1 MB 归档为 .old（只保留 1 份），长期运行不会无限膨胀
+        try {
+            if (Test-Path -LiteralPath $script:WdLogFile) {
+                $fi = Get-Item -LiteralPath $script:WdLogFile -ErrorAction Stop
+                if ($fi.Length -gt 1048576) {
+                    $old = $script:WdLogFile + '.old'
+                    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
+                    Move-Item -LiteralPath $script:WdLogFile -Destination $old -Force -ErrorAction SilentlyContinue
+                }
+            }
+        } catch { }
         Add-Content -LiteralPath $script:WdLogFile -Value ("{0} {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message) -Encoding UTF8
     } catch { }
 }
@@ -103,6 +114,13 @@ function Get-WdDefaultConfig {
         }
         hotkeys = @{
             enabled = $true
+            bindings = @{
+                Panel = 'Ctrl+Alt+I'
+                Ai = 'Ctrl+Alt+Space'
+                AiDock = 'Win+Shift+W'
+                Optimize = 'Ctrl+Alt+O'
+                Focus = 'Ctrl+Alt+F'
+            }
         }
         update = @{
             enabled = $true
@@ -446,6 +464,7 @@ public static class WdNative {
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint mapType);
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
 
     public static bool IsFullscreenWindow(IntPtr hWnd, IntPtr exclude) {
         if (hWnd == IntPtr.Zero || hWnd == exclude) return false;
@@ -532,6 +551,11 @@ public static class WdNative {
     public static bool PinToBottom(IntPtr hWnd) {
         if (hWnd == IntPtr.Zero) return false;
         return SetWindowPos(hWnd, new IntPtr(1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+    }
+    // 是否处于置顶状态（WS_EX_TOPMOST）
+    public static bool IsTopMost(IntPtr hWnd) {
+        if (hWnd == IntPtr.Zero) return false;
+        return ((GetWindowLong(hWnd, -20) & 0x0008) != 0);
     }
     // 把窗口提到最顶层（不移位置/大小、不抢焦点）
     public static bool BringTopMost(IntPtr hWnd) {

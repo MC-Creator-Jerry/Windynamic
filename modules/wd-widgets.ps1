@@ -159,6 +159,14 @@ function Update-WdWidgets {
         if (($now - $script:WdgLastPin).TotalMilliseconds -ge 2000) {
             $script:WdgLastPin = $now
             Pin-WdWidgetToDesktop
+            # 分辨率 / 任务栏 / 多屏变化或位置被拖出屏幕时，自动拉回可见区域
+            try {
+                $need = Get-WdWidgetsBounds
+                $cur = $f.Bounds
+                if ($cur.X -ne [int]$need.X -or $cur.Y -ne [int]$need.Y) {
+                    $f.SetBounds([int]$need.X, [int]$need.Y, $cur.Width, $cur.Height)
+                }
+            } catch { }
         }
     } catch { Write-WdLog ("widget tick: " + $_.Exception.Message) }
 }

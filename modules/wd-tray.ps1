@@ -60,7 +60,8 @@ function Update-WdTrayMenu {
             $items['island'].Text = $(if ($script:IslForm -and -not $script:IslForm.IsDisposed) { '关闭灵动岛' } else { '显示灵动岛' })
         }
         if ($items.ContainsKey('focus')) {
-            $items['focus'].Text = $(if ($script:WdFocus -and $script:WdFocus.Active) { '结束专注' } else { '开始专注' })
+            $baseTxt = $(if ($script:WdFocus -and $script:WdFocus.Active) { '结束专注' } else { '开始专注' })
+            $items['focus'].Text = ($baseTxt + (Get-WdTrayHotkeySuffix 'Focus'))
         }
         if ($script:WdTray) {
             $tip = 'Windynamic'
@@ -102,13 +103,11 @@ function New-WdTray {
 
     $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
-    $miPanel = New-Object System.Windows.Forms.ToolStripMenuItem('展开灵动岛面板  (Ctrl+Alt+I)')
+    $miPanel = New-Object System.Windows.Forms.ToolStripMenuItem(('展开灵动岛面板' + (Get-WdTrayHotkeySuffix 'Panel')))
     $miPanel.Add_Click({ try { Show-WdIslandPanel } catch { } })
     [void]$menu.Items.Add($miPanel)
 
-    $dockKey = 'Win+Shift+W'
-    if (Get-Command Get-WdHotkeyDockLabel -ErrorAction SilentlyContinue) { try { $dockKey = Get-WdHotkeyDockLabel } catch { } }
-    $miAi = New-Object System.Windows.Forms.ToolStripMenuItem(('AI 底部窗口  (' + $dockKey + ')'))
+    $miAi = New-Object System.Windows.Forms.ToolStripMenuItem(('AI 底部窗口' + (Get-WdTrayHotkeySuffix 'AiDock')))
     $miAi.Add_Click({ try { Toggle-WdAiDock } catch { } })
     [void]$menu.Items.Add($miAi)
 
@@ -116,11 +115,11 @@ function New-WdTray {
     $miHistory.Add_Click({ try { Show-WdAiDock 'history' } catch { } })
     [void]$menu.Items.Add($miHistory)
 
-    $miOpt = New-Object System.Windows.Forms.ToolStripMenuItem('一键优化  (Ctrl+Alt+O)')
+    $miOpt = New-Object System.Windows.Forms.ToolStripMenuItem(('一键优化' + (Get-WdTrayHotkeySuffix 'Optimize')))
     $miOpt.Add_Click({ try { Invoke-WdOptimizeAction } catch { } })
     [void]$menu.Items.Add($miOpt)
 
-    $miFocus = New-Object System.Windows.Forms.ToolStripMenuItem('开始专注  (Ctrl+Alt+F)')
+    $miFocus = New-Object System.Windows.Forms.ToolStripMenuItem(('开始专注' + (Get-WdTrayHotkeySuffix 'Focus')))
     $miFocus.Add_Click({ try { Toggle-WdFocus; Update-WdTrayMenu } catch { } })
     [void]$menu.Items.Add($miFocus)
 
@@ -137,6 +136,16 @@ function New-WdTray {
     $miUpdate = New-Object System.Windows.Forms.ToolStripMenuItem('检查更新')
     $miUpdate.Add_Click({ try { Invoke-WdUpdateAction } catch { } })
     [void]$menu.Items.Add($miUpdate)
+
+    $miRestart = New-Object System.Windows.Forms.ToolStripMenuItem('重启 Windynamic')
+    $miRestart.Add_Click({
+        try { Restart-WdApp; Stop-WdApp } catch { }
+    })
+    [void]$menu.Items.Add($miRestart)
+
+    $miSite = New-Object System.Windows.Forms.ToolStripMenuItem(('产品站 · v' + $script:WdVersion))
+    $miSite.Add_Click({ try { Start-Process 'https://windynamic.pages.dev/' } catch { } })
+    [void]$menu.Items.Add($miSite)
 
     $miAuto = New-Object System.Windows.Forms.ToolStripMenuItem('开机自启动')
     $miAuto.Add_Click({ try { $cur = Test-WdAutoStart; [void](Set-WdAutoStart (-not $cur)); Update-WdTrayMenu } catch { } })
@@ -168,18 +177,36 @@ function New-WdTray {
 
     $script:WdTray = $ni
     $script:WdTrayMenu = $menu
-    $script:WdTrayItems = @{ widgets = $miWidgets; autostart = $miAuto; island = $miIsland; panel = $miPanel; ai = $miAi; history = $miHistory; opt = $miOpt; focus = $miFocus; settings = $miSettings; update = $miUpdate }
+    $script:WdTrayItems = @{ widgets = $miWidgets; autostart = $miAuto; island = $miIsland; panel = $miPanel; ai = $miAi; history = $miHistory; opt = $miOpt; focus = $miFocus; settings = $miSettings; update = $miUpdate; restart = $miRestart; site = $miSite }
     Update-WdTrayMenu
 }
 
-function Update-WdTrayDockLabel {
-    # 热键回退后同步托盘菜单文案
-    if (-not $script:WdTrayItems -or -not $script:WdTrayItems.ai) { return }
+function Get-WdTrayHotkeySuffix {
+    # 托盘菜单里的快捷键后缀，跟随当前绑定 / 回退结果
+    param([string]$Key)
+    if (Get-Command Get-WdHotkeyMenuSuffix -ErrorAction SilentlyContinue) {
+        try { return [string](Get-WdHotkeyMenuSuffix $Key) } catch { }
+    }
+    return ''
+}
+
+function Update-WdTrayHotkeyLabels {
+    # 热键注册 / 自定义后同步所有菜单项文案
+    $items = $script:WdTrayItems
+    if (-not $items -or $items.Count -eq 0) { return }
     try {
-        $label = 'Win+Shift+W'
-        if (Get-Command Get-WdHotkeyDockLabel -ErrorAction SilentlyContinue) { $label = Get-WdHotkeyDockLabel }
-        $script:WdTrayItems.ai.Text = ('AI 底部窗口  (' + $label + ')')
+        if ($items.ContainsKey('panel')) { $items['panel'].Text = ('展开灵动岛面板' + (Get-WdTrayHotkeySuffix 'Panel')) }
+        if ($items.ContainsKey('ai')) { $items['ai'].Text = ('AI 底部窗口' + (Get-WdTrayHotkeySuffix 'AiDock')) }
+        if ($items.ContainsKey('opt')) { $items['opt'].Text = ('一键优化' + (Get-WdTrayHotkeySuffix 'Optimize')) }
+        if ($items.ContainsKey('focus')) {
+            $baseTxt = $(if ($script:WdFocus -and $script:WdFocus.Active) { '结束专注' } else { '开始专注' })
+            $items['focus'].Text = ($baseTxt + (Get-WdTrayHotkeySuffix 'Focus'))
+        }
     } catch { }
+}
+
+function Update-WdTrayDockLabel {
+    Update-WdTrayHotkeyLabels
 }
 
 function Stop-WdApp {
