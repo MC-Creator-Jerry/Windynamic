@@ -46,6 +46,9 @@ $script:IslHPanelBase = 258.0
 $script:IslHPanelMedia = 288.0
 $script:IslWAi = 480.0
 $script:IslHAi = 402.0
+# 固定窗口尺寸（所有状态的最大值；动画只改 Region，不再 resize 窗口）
+$script:IslWinWMax = 640.0   # toast 最宽 640
+$script:IslWinHMax = 402.0   # AI 面板最高 402
 $script:IslLastGeoKey = ''
 $script:IslBuf = $null
 $script:IslBufW = 0
@@ -74,16 +77,44 @@ function Get-WdIslandBounds {
     return @{ X = $x; Y = $y; W = $w; H = $h }
 }
 
+function Get-WdIslandWindowRect {
+    # 窗口固定为最大态尺寸（AI 面板），动画只改 Region 与重绘内容，不再 resize —— 根治动画闪烁
+    $s = $script:WdScale
+    $scr = [System.Windows.Forms.Screen]::PrimaryScreen
+    $b = $scr.Bounds
+    $w = [int][Math]::Ceiling($script:IslWinWMax * $s)
+    $h = [int][Math]::Ceiling($script:IslWinHMax * $s)
+    $margin = [int]($script:WdCfg.island.topMargin * $s)
+    if ($script:IslGameMode) {
+        $y = $b.Y + [int](6 * $s)
+    } elseif ([string]$script:WdCfg.island.position -eq 'bottom') {
+        $wa = $scr.WorkingArea
+        $y = $wa.Bottom - $margin - $h
+    } else {
+        $y = $b.Y + $margin
+    }
+    $x = $b.X + [int](($b.Width - $w) / 2)
+    return @{ X = $x; Y = $y; W = $w; H = $h }
+}
+
 function Apply-WdIslandGeometry {
     $f = $script:IslForm
     if (-not $f -or $f.IsDisposed) { return }
     $g = Get-WdIslandBounds
+    $w = Get-WdIslandWindowRect
     $s = $script:WdScale
     $st = $script:IslState
     if ($st -eq 'compact' -or $st -eq 'toast' -or $st -eq 'focus') { $rad = [int][Math]::Round($g.H / 2.0) }
     else { $rad = [int][Math]::Round(26.0 * $s) }
-    # 几何 + 圆角都没变就不动窗口（避免无谓重绘）
-    $key = ('{0}|{1}|{2}|{3}|{4}' -f $g.X, $g.Y, $g.W, $g.H, $rad)
+    # 视觉块在固定窗口内的偏移：水平居中；底部锚定时贴窗口底
+    $script:IslOffX = [int][Math]::Round((($w.W - $g.W) / 2.0))
+    if ($script:IslGameMode -or [string]$script:WdCfg.island.position -ne 'bottom') {
+        $script:IslOffY = 0
+    } else {
+        $script:IslOffY = [int]($w.H - $g.H)
+    }
+    # 几何 + 圆角 + 偏移都没变就不动窗口（避免无谓重绘）
+    $key = ('{0}|{1}|{2}|{3}|{4}|{5}|{6}' -f $w.X, $w.Y, $g.W, $g.H, $rad, $script:IslOffX, $script:IslOffY)
     if ($key -eq $script:IslLastGeoKey) {
         Update-WdIslandChildren
         return
@@ -92,8 +123,8 @@ function Apply-WdIslandGeometry {
     $h = $f.Handle
     if ($h -ne [IntPtr]::Zero) { [void][WdNative]::BeginUpdate($h) }
     try {
-        $f.SetBounds($g.X, $g.Y, $g.W, $g.H)
-        if ($h -ne [IntPtr]::Zero) { [WdNative]::SetRoundRegion($h, $g.W, $g.H, $rad) }
+        $f.SetBounds($w.X, $w.Y, $w.W, $w.H)
+        if ($h -ne [IntPtr]::Zero) { [WdNative]::SetRoundRegionAt($h, $script:IslOffX, $script:IslOffY, $g.W, $g.H, $rad) }
         Update-WdIslandChildren
     } finally {
         if ($h -ne [IntPtr]::Zero) { [WdNative]::EndUpdate($h) }
@@ -110,8 +141,8 @@ function Update-WdIslandChildren {
         $w = $script:IslCur.W
         $h = $script:IslCur.H
         $tb.Visible = $true
-        # 与自绘输入槽对齐：槽 (22, H-98, W-124, 42)，文本内边距 12 / 6
-        $tb.SetBounds([int](34 * $s), [int](($h - 92) * $s), [int](($w - 44 - 70 - 10 - 24) * $s), [int](30 * $s))
+        # 与自绘输入槽对齐：槽 (22, H-98, W-124, 42)，文本内边距 12 / 6；窗口固定尺寸后需加视觉块偏移
+        $tb.SetBounds([int]((34 * $s) + $script:IslOffX), [int]((($h - 92) * $s) + $script:IslOffY), [int](($w - 44 - 70 - 10 - 24) * $s), [int](30 * $s))
         $tb.BringToFront()
     } else {
         $tb.Visible = $false
@@ -1060,9 +1091,14 @@ function Update-WdIsland {
                 $script:IslLastCoverCheck = $now
                 $tgt = 255
                 try {
-                    $cursorIn = $f.Bounds.Contains([System.Windows.Forms.Cursor]::Position)
+                    # 窗口固定为最大尺寸，遮挡判定必须用当前视觉矩形（Region 内真正可见的部分）
+                    $vr = New-Object System.Drawing.Rectangle(
+                        ($f.Left + [int]$script:IslOffX), ($f.Top + [int]$script:IslOffY),
+                        [int][Math]::Round($script:IslCur.W * $script:WdScale),
+                        [int][Math]::Round($script:IslCur.H * $script:WdScale))
+                    $cursorIn = $vr.Contains([System.Windows.Forms.Cursor]::Position)
                     if (-not $cursorIn) {
-                        $b = $f.Bounds
+                        $b = $vr
                         $covered = [WdNative]::IsCoveredByOtherApp($b.Left, $b.Top, $b.Right, $b.Bottom, [uint32]$PID)
                         if ($covered) {
                             $tgt = [int]$script:WdCfg.island.fadeAlpha
@@ -1193,14 +1229,16 @@ function Start-WdIsland {
             $g.ResetTransform()
             $g.Clear($script:WdTheme.BgBottom)
             $g.ScaleTransform([single]$script:WdScale, [single]$script:WdScale)
-            Draw-WdIsland $g ($cw / $script:WdScale) ($ch / $script:WdScale)
+            # 视觉块在固定窗口内的偏移（动画不 resize 窗口，只平移内容 + Region）
+            $g.TranslateTransform([single]($script:IslOffX / $script:WdScale), [single]($script:IslOffY / $script:WdScale))
+            Draw-WdIsland $g ([single]$script:IslCur.W) ([single]$script:IslCur.H)
             $e.Graphics.DrawImageUnscaled($script:IslBuf, 0, 0)
         } catch { Write-WdLog ("paint: " + $_.Exception.Message) }
     })
     $f.Add_MouseMove({
         param($s, $e)
         try {
-            $hit = Get-WdHit $e.X $e.Y
+            $hit = Get-WdHit ($e.X - [int]$script:IslOffX) ($e.Y - [int]$script:IslOffY)
             if ($hit -ne $script:IslHover) { $script:IslHover = $hit; $s.Invalidate() }
             # 鼠标移到半透明的胶囊上：立刻恢复不透明
             if ($script:IslLayered -and $script:IslDimTarget -lt 255) {
@@ -1214,7 +1252,7 @@ function Start-WdIsland {
         param($s, $e)
         try {
             if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Left) { return }
-            Invoke-WdIslandClick $e.X $e.Y
+            Invoke-WdIslandClick ($e.X - [int]$script:IslOffX) ($e.Y - [int]$script:IslOffY)
         } catch { Write-WdLog ("click: " + $_.Exception.Message) }
     })
 
@@ -1227,6 +1265,8 @@ function Start-WdIsland {
     $script:IslDimTarget = 255
     $script:IslLayered = $false
     $script:IslDimDirty = $false
+    $script:IslOffX = 0
+    $script:IslOffY = 0
     $script:IslLastFsCheck = [DateTime]::MinValue
     $script:IslLastCoverCheck = [DateTime]::MinValue
 $script:IslLastClipCheck = $null

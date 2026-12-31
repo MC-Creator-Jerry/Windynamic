@@ -139,3 +139,21 @@
 修复：新增 `Start-WdDeferredSettings`——先 `Set-WdIslandState (Get-WdIdleState)` 播完收起动画，再用 320ms 一次性 `System.Windows.Forms.Timer`（`$script:IslSettingsTimer`，Tick 内自停自清理）触发 `Open-WdSettings`；ShowDialog 模态期间岛屿计时器照常派发，动画不再被堵。`Stop-WdIsland` 同步清理该定时器。托盘 → 设置 路径无岛屿动画，保持直开。
 
 验证：lint 通过；`-SelfTest` 134/134；渲染 18 张；`-SmokeTest` exit 0。
+
+
+## 九、2026-12-31 第七轮（版本 2026.1231.2148）：动画闪烁根治
+
+用户反馈：灵动岛每次放大缩小还是会闪。根因有两个，都出在「每帧 resize 窗口」：
+
+1. `SetBounds` 改窗口尺寸后，DWM 在「尺寸已变、内容未重绘完」的间隙会呈现未完成的中间帧（WM_SETREDRAW + RedrawWindow 同步重绘也压不住 vsync 边界）。
+2. 缓冲位图随 ClientSize 每帧重建（30fps 下每帧 new Bitmap + Dispose），偶发错过 vsync 就闪一帧背景色。
+
+方案（同类的成熟做法）：**窗口固定为最大态尺寸（640×402 逻辑 px，覆盖最宽 toast 640 与最高 AI 面板 402），动画期间只改两样东西**——圆角 Region（新增 `WdNative.SetRoundRegionAt(x,y,w,h,rad)` 带偏移）与重绘内容（Paint 按 `IslOffX/IslOffY` 平移，视觉块在窗口内水平居中、顶/底锚定）。窗口不再 resize，位图只建一次，DWM 每帧一次完整合成。
+
+配套修正（窗口变大后必须按视觉块算，不能按窗口矩形算）：
+- 智能半透明遮挡判定与光标检测改用视觉矩形（`f.Left+IslOffX, f.Top+IslOffY, IslCur.W*s, IslCur.H*s`），否则收起态下后台窗口碰到窗口的不可见部分就会误触发半透明。
+- AI 输入框子控件坐标加偏移（AI 态视觉块在 640 宽窗口内水平居中，偏移 80 逻辑 px）。
+- `Get-WdHit` / 鼠标点击坐标减去偏移换算回视觉块局部坐标。
+- Region 外的窗口区域不参与命中测试，鼠标点击自动穿透到下层窗口，交互行为不变。
+
+验证：lint 通过；`-SelfTest` 134/134；渲染 18 张；`-SmokeTest` exit 0。

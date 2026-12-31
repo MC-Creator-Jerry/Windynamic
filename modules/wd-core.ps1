@@ -3,7 +3,7 @@
 
 if (-not $script:WdRoot) { $script:WdRoot = Split-Path -Parent $PSScriptRoot }
 
-$script:WdVersion = '2026.1231.2006'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
+$script:WdVersion = '2026.1231.2148'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
 $script:WdLogFile = Join-Path $script:WdRoot 'logs\windynamic.log'
 
 # ---------- logging ----------
@@ -592,12 +592,16 @@ public static class WdNative {
     }
     // 原生圆角裁剪（圆角与胶囊形都适用，Windows 接管 HRGN，无托管 Region 泄漏）
     public static void SetRoundRegion(IntPtr hWnd, int w, int h, int radius) {
+        SetRoundRegionAt(hWnd, 0, 0, w, h, radius);
+    }
+    // 带偏移的圆角裁剪：窗口固定为最大尺寸、动画只变 Region 时的关键能力
+    public static void SetRoundRegionAt(IntPtr hWnd, int x, int y, int w, int h, int radius) {
         if (hWnd == IntPtr.Zero || w <= 0 || h <= 0) return;
         if (radius < 0) radius = 0;
         int d = radius * 2;
         if (d > w) d = w;
         if (d > h) d = h;
-        IntPtr r = CreateRoundRectRgn(0, 0, w + 1, h + 1, d, d);
+        IntPtr r = CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, d, d);
         if (r != IntPtr.Zero) SetWindowRgn(hWnd, r, false);
     }
     // 整窗透明度（分层窗口）：被遮挡时半透明，不影响鼠标交互
