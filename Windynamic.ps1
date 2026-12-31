@@ -41,6 +41,7 @@ if ($SelfTest) {
     . (Join-Path $script:WdRoot 'modules\wd-brand.ps1')
     . (Join-Path $script:WdRoot 'modules\wd-optimize.ps1')
     . (Join-Path $script:WdRoot 'modules\wd-history.ps1')
+    . (Join-Path $script:WdRoot 'modules\wd-otp.ps1')
     . (Join-Path $script:WdRoot 'modules\wd-ai.ps1')
     . (Join-Path $script:WdRoot 'modules\wd-update.ps1')
     . (Join-Path $script:WdRoot 'modules\wd-media.ps1')
@@ -87,6 +88,7 @@ foreach ($nm in @('Panel', 'AiDock')) {
 . (Join-Path $script:WdRoot 'modules\wd-glow.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-optimize.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-history.ps1')
+. (Join-Path $script:WdRoot 'modules\wd-otp.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-ai.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-update.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-media.ps1')
@@ -113,6 +115,7 @@ New-WdTray
 if (-not $NoIsland -and $script:WdCfg.island.enabled) { Start-WdIsland }
 if (-not $NoWidgets -and $script:WdCfg.widgets.enabled) { Start-WdWidgets }
 try { Start-WdMediaWatcher } catch { }
+try { if ($script:WdCfg.otp.enabled) { Start-WdOtp } } catch { }
 try { Register-WdHotkeys } catch { }
 if ($AiDock) { try { Show-WdAiDock 'chat' } catch { } }
 
@@ -216,6 +219,8 @@ if ($SmokeTest) {
                 9 { Show-WdAiDock 'history' }
                 10 { Hide-WdAiDock }
                 11 { Set-WdIslandState 'compact' }
+                12 { [void](Add-WdOtpItem -Code '482913' -Source '自测'); Set-WdIslandState 'otp' }
+                13 { Set-WdIslandState 'compact' }
                 default {
                     $script:WdSmokeTimer.Stop()
                     Write-WdLog 'smoke ok'

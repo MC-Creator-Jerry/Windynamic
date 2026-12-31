@@ -31,6 +31,7 @@ $script:IslLastFsCheck = [DateTime]::MinValue
 $script:IslDimTarget = 255
 $script:IslLayered = $false
 $script:IslLastCoverCheck = [DateTime]::MinValue
+$script:IslLastClipCheck = $null
 $script:IslLastTopCheck = [DateTime]::MinValue
 $script:IslDimDirty = $false
 $script:IslAiSuggest = @('查一下电脑状态', '打开记事本', '写一段元旦祝福')
@@ -137,6 +138,7 @@ function Update-WdIslandTarget {
             $script:IslTarget = @{ W = $script:IslWPanel; H = $h }
         }
         'ai' { $script:IslTarget = @{ W = $script:IslWAi; H = $script:IslHAi } }
+        'otp'  { $script:IslTarget = @{ W = $script:IslWPanel; H = $script:IslHPanelBase } }
     }
 }
 
@@ -447,7 +449,7 @@ function Draw-WdIslandPanel {
     $focusLabel = if ($script:WdFocus.Active) { '结束专注' } else { '专注' }
     $labels = @(
         @('ai', 'AI 助手'), @('opt', '一键优化'), @('focus', $focusLabel),
-        @('settings', '设置'), @('update', '更新'), @('collapse', '收起')
+        @('otp', '验证码'), @('settings', '设置'), @('update', '更新'), @('collapse', '收起')
     )
     $n = $labels.Count
     $gap = 6.0; $x0 = 20.0
@@ -622,6 +624,7 @@ function Draw-WdIsland {
         'focus'   { Draw-WdIslandFocus $G $W $H }
         'panel'   { Draw-WdIslandPanel $G $W $H }
         'ai'      { Draw-WdIslandAi $G $W $H }
+        'otp'     { Draw-WdIslandOtp $G $W $H }
     }
 }
 
@@ -759,6 +762,18 @@ function Invoke-WdIslandClick {
         }
         return
     }
+    if ($st -eq 'otp') {
+        switch ($hit) {
+            'back'      { Set-WdIslandState 'panel' }
+            'otp_clear' { Clear-WdOtpItems; Show-WdToast '验证码列表已清空' 1600 }
+        }
+        if ($hit -like 'otp_copy:*') {
+            $idx = -1
+            try { $idx = [int]$hit.Substring(9) } catch { }
+            if ($idx -ge 0) { Copy-WdOtpItem $idx }
+        }
+        return
+    }
     if ($st -eq 'panel') {
         switch ($hit) {
             'ai'           { Enter-WdAiMode }
@@ -766,6 +781,7 @@ function Invoke-WdIslandClick {
             'focus'        { Toggle-WdFocus }
             'settings'     { Open-WdSettings }
             'update'       { Invoke-WdUpdateAction }
+            'otp'          { Set-WdIslandState 'otp' }
             'collapse'     { Set-WdIslandState (Get-WdIdleState) }
             'media_prev'   { Send-WdMediaCommand 'previous' }
             'media_toggle' { Send-WdMediaCommand 'toggle' }
@@ -775,6 +791,80 @@ function Invoke-WdIslandClick {
 }
 
 # ---------- timer loop ----------
+function Draw-WdIslandOtp {
+    param($G, [single]$W, [single]$H)
+    $th = $script:WdTheme
+
+    # 顶部强调线
+    $gp = New-WdRoundRectPath (($W - 72.0) / 2.0) 0 72.0 3.0 1.5
+    $gb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(200, $th.Accent.R, $th.Accent.G, $th.Accent.B))
+    $G.FillPath($gb, $gp); $gb.Dispose(); $gp.Dispose()
+
+    Draw-WdPillButton $G 14 10 54 28 '返回' 'back' ($script:IslHover -eq 'back')
+
+    $ft = New-WdFont 14 'Bold'
+    $bt = New-Object System.Drawing.SolidBrush($th.Text)
+    Draw-WdText $G '验证码助手' $ft $bt 78 11 110 26 'Near' 'Center'
+    $bt.Dispose(); $ft.Dispose()
+
+    $items = Get-WdOtpItems
+    $cnt = $items.Count
+    $fs = New-WdFont 10.5
+    $ps = New-Object System.Drawing.SolidBrush($th.Sub)
+    $status = if ($cnt -gt 0) { ('共 ' + $cnt + ' 条 · 点卡片复制') } else { '等待捕获…' }
+    Draw-WdText $G $status $fs $ps ($W - 170) 11 156 26 'Far' 'Center'
+    $ps.Dispose(); $fs.Dispose()
+
+    $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(120, $th.Border.R, $th.Border.G, $th.Border.B), 1)
+    $G.DrawLine($pen, 22, 44, $W - 22, 44)
+    $pen.Dispose()
+
+    if ($cnt -eq 0) {
+        $fh = New-WdFont 11.5
+        $bh = New-Object System.Drawing.SolidBrush($th.Sub)
+        Draw-WdText $G '复制含验证码的文本会自动捕获；手机装「短信转发」类 App 推送到本机端口、或在设置里配置邮箱后也能自动收。' $fh $bh 26 62 ($W - 52) 40 'Near' 'Near'
+        $port = [int]$script:WdCfg.otp.httpPort
+        Draw-WdText $G ('推送地址：http://127.0.0.1:' + $port + '/?code=123456  ｜  邮箱：设置 → 验证码 填 IMAP + 授权码') $fh $bh 26 106 ($W - 52) 22 'Near' 'Near'
+        $bh.Dispose(); $fh.Dispose()
+    } else {
+        $y = 52.0
+        $rowH = 34.0; $gap = 6.0
+        $rows = [Math]::Floor(($H - $y - 40.0) / ($rowH + $gap))
+        $shown = [Math]::Min($cnt, [Math]::Max(1, [int]$rows))
+        for ($i = 0; $i -lt $shown; $i++) {
+            $it = $items[$i]
+            $hover = ($script:IslHover -eq ('otp_copy:' + $i))
+            Draw-WdCard $G 20 $y ($W - 40.0) $rowH 12.0 $th.Card $th.Border $(if ($hover) { 200 } else { 110 })
+            $fl = New-WdFont 10.5
+            $bl = New-Object System.Drawing.SolidBrush($th.Sub)
+            $meta = [string]$it.Source + ' · ' + $it.Time.ToString('HH:mm')
+            Draw-WdText $G $meta $fl $bl 34 $y 118 $rowH 'Near' 'Center'
+            $bl.Dispose(); $fl.Dispose()
+            $fc = New-WdFont 16 'Bold'
+            $bc = New-Object System.Drawing.SolidBrush($th.Accent)
+            Draw-WdText $G ([string]$it.Code) $fc $bc 154 $y ($W - 154 - 100) $rowH 'Near' 'Center'
+            $bc.Dispose(); $fc.Dispose()
+            $fh = New-WdFont 10
+            $bh = New-Object System.Drawing.SolidBrush($(if ($hover) { $th.Accent } else { $th.Sub }))
+            Draw-WdText $G '点击复制' $fh $bh ($W - 102) $y 80 $rowH 'Far' 'Center'
+            $bh.Dispose(); $fh.Dispose()
+            $script:IslButtons += @{ Id = ('otp_copy:' + $i); X = 20; Y = $y; W = ($W - 40.0); H = $rowH }
+            $y += $rowH + $gap
+        }
+        $clearY = $H - 40.0
+        Draw-WdPillButton $G 20 $clearY 64 28 '清空' 'otp_clear' ($script:IslHover -eq 'otp_clear')
+        $fh2 = New-WdFont 10
+        $bh2 = New-Object System.Drawing.SolidBrush($th.Sub)
+        $latest = Get-WdOtpLatest
+        Draw-WdText $G ('最新 ' + $latest + ' · 10 分钟内同码去重') $fh2 $bh2 96 $clearY ($W - 116) 28 'Near' 'Center'
+        $bh2.Dispose(); $fh2.Dispose()
+    }
+}
+
+function Get-WdOtpSig {
+    try { return ((Get-WdOtpLatest) + '|' + (Get-WdOtpItems).Count) } catch { return '' }
+}
+
 function Get-WdIslandVisualSig {
     $s = $script:IslSnap
     $snapSig = ''
@@ -786,7 +876,8 @@ function Get-WdIslandVisualSig {
     if ($m) { $mediaSig = ('{0}|{1}|{2}|{3}' -f [int]$m.Active, [int]$m.Playing, $m.Title, $m.Artist) }
     $foc = ('{0}|{1}' -f [int]$script:WdFocus.Active, $script:WdFocus.Text)
     $ai = ('{0}|{1}|{2}|{3}|{4}|{5}' -f [int]$script:AiBusy, $script:AiRound, $script:AiQuestion, $script:AiAnswer, $script:AiFlash.Text, (Get-WdAiStatusText))
-    return ('{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}' -f $script:IslState, [int]($script:IslCur.W * 4), [int]($script:IslCur.H * 4), $script:IslTime, $script:IslHover, [int]$script:IslCompactAlt, $snapSig, $mediaSig, $foc, $ai, $script:IslToast, [int]$script:IslGameMode)
+    $otpSig = Get-WdOtpSig
+    return ('{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}' -f $script:IslState, [int]($script:IslCur.W * 4), [int]($script:IslCur.H * 4), $script:IslTime, $script:IslHover, [int]$script:IslCompactAlt, $snapSig, $mediaSig, $foc, $ai, $script:IslToast, [int]$script:IslGameMode, $otpSig)
 }
 
 function Update-WdFullscreenMode {
@@ -892,6 +983,22 @@ function Update-WdIsland {
         # AI 任务推进（多轮 / 工具调用循环在 wd-ai.ps1 的 Update-WdAiWork 里统一处理）
         if ($script:AiBusy -and $script:AiJob) {
             if (Update-WdAiWork) { $redraw = $true }
+        }
+
+        # 验证码助手：推送/轮询结果汇入 + 剪贴板识别（1.2s 节流）
+        if ([bool]$script:WdCfg.otp.enabled) {
+            if (Update-WdOtp) {
+                $redraw = $true
+                if (-not $script:IslGameMode) { Show-WdToast ('收到验证码 ' + (Get-WdOtpLatest) + ' · 点击面板可复制') 3000 }
+            }
+            if ($null -eq $script:IslLastClipCheck) { $script:IslLastClipCheck = $now }
+                if (($now - $script:IslLastClipCheck).TotalMilliseconds -ge 1200) {
+                    $script:IslLastClipCheck = $now
+                    if (Test-WdOtpClipboard) {
+                        $redraw = $true
+                        if (-not $script:IslGameMode) { Show-WdToast ('检测到验证码 ' + (Get-WdOtpLatest) + '（来自剪贴板）') 3000 }
+                    }
+                }
         }
 
         # AI 状态闪示过期
@@ -1106,6 +1213,7 @@ function Start-WdIsland {
     $script:IslDimDirty = $false
     $script:IslLastFsCheck = [DateTime]::MinValue
     $script:IslLastCoverCheck = [DateTime]::MinValue
+$script:IslLastClipCheck = $null
 $script:IslLastTopCheck = [DateTime]::MinValue
     $script:IslLastGeoKey = ''
     $script:IslLastSig = ''
@@ -1145,6 +1253,7 @@ function Stop-WdIsland {
     $script:IslDimDirty = $false
     $script:IslLastGeoKey = ''
     $script:IslLastSig = ''
+    $script:IslLastClipCheck = $null
     try { if ($script:IslBufG) { $script:IslBufG.Dispose() } } catch { }
     try { if ($script:IslBuf) { $script:IslBuf.Dispose() } } catch { }
     $script:IslBufG = $null; $script:IslBuf = $null; $script:IslBufW = 0; $script:IslBufH = 0

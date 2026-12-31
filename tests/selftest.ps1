@@ -285,5 +285,35 @@ $script:WdLogFile = $oldLogPath
 $script:WdCfg = $savedCfg
 $script:WdHistoryPath = Join-Path $script:WdRoot 'config\ai-history.json'
 
+# ---------- 验证码助手 ----------
+$otpSavedCfg = $script:WdCfg
+$script:WdCfg = Get-WdConfig
+Check 'otp config defaults' ([int]$script:WdCfg.otp.httpPort -eq 27131 -and [bool]$script:WdCfg.otp.clipboard)
+Check 'otp extract keyword after' ([string](Get-WdOtpExtractCode '您的验证码是 482913，10 分钟内有效') -eq '482913')
+Check 'otp extract code is' ([string](Get-WdOtpExtractCode '【京东】your code is 583921') -eq '583921')
+Check 'otp extract code before keyword' ([string](Get-WdOtpExtractCode '123456 是您的验证码') -eq '123456')
+Check 'otp extract dashed code' ([string](Get-WdOtpExtractCode '验证码：482-913') -eq '482913')
+Check 'otp extract alnum code' ([string](Get-WdOtpExtractCode 'OTP code: G7K2M9') -eq 'G7K2M9')
+Check 'otp extract otp keyword' ([string](Get-WdOtpExtractCode '您的 OTP 728461，请勿泄露') -eq '728461')
+Check 'otp extract rejects plain text' ($null -eq (Get-WdOtpExtractCode '今天天气不错，适合散步'))
+Check 'otp extract rejects year' ($null -eq (Get-WdOtpExtractCode '2026年 新年活动：无需验证码也能参加') -or [string](Get-WdOtpExtractCode '2026年 新年活动：无需验证码也能参加') -ne '2026')
+Check 'otp extract rejects barcode word' ($null -eq (Get-WdOtpExtractCode '请出示 barcode 84291 入场'))
+Clear-WdOtpItems
+Check 'otp add returns new' ([bool](Add-WdOtpItem -Code '111222' -Source '自测'))
+Check 'otp dedupe same code' (-not (Add-WdOtpItem -Code '111222' -Source '自测'))
+Check 'otp second code accepted' ([bool](Add-WdOtpItem -Code '333444' -Source '自测'))
+Check 'otp latest is newest' ([string](Get-WdOtpLatest) -eq '333444')
+Check 'otp items newest first' ((Get-WdOtpItems).Count -eq 2 -and [string](Get-WdOtpItems)[0].Code -eq '333444')
+$savedOtpMax = [int]$script:WdCfg.otp.maxItems
+$script:WdCfg.otp.maxItems = 3
+[void](Add-WdOtpItem -Code '555666' -Source '自测')
+[void](Add-WdOtpItem -Code '777888' -Source '自测')
+Check 'otp list cap enforced' ((Get-WdOtpItems).Count -eq 3 -and [string](Get-WdOtpItems)[0].Code -eq '777888')
+$script:WdCfg.otp.maxItems = $savedOtpMax
+Check 'otp add from text' ([bool](Add-WdOtpFromText '验证码 903217，10 分钟内有效' '自测'))
+Clear-WdOtpItems
+Check 'otp clear empties list' ((Get-WdOtpItems).Count -eq 0 -and [string](Get-WdOtpLatest) -eq '')
+$script:WdCfg = $otpSavedCfg
+
 Write-Host ("SELFTEST_RESULT pass={0} fail={1}" -f $script:SelftestPass, $script:SelftestFail)
 $script:SelftestExit = $(if ($script:SelftestFail -eq 0) { 0 } else { 1 })

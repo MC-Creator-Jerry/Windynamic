@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-# Windynamic settings dialog (dot-sourced): 5 个页签（AI 助手 / 外观与行为 / 快捷键 / 系统优化 / 关于与更新）。
+# Windynamic settings dialog (dot-sourced): 6 个页签（AI 助手 / 外观与行为 / 快捷键 / 验证码 / 系统优化 / 关于与更新）。
 
 $script:WdSettingsOpen = $false
 $script:WdHotkeyCaptureKey = ''
@@ -192,7 +192,7 @@ function Open-WdSettings {
         $tabs.SetBounds([int](16 * $k), [int](78 * $k), [int](608 * $k), [int](462 * $k))
         $tabs.DrawMode = [System.Windows.Forms.TabDrawMode]::OwnerDrawFixed
         $tabs.SizeMode = [System.Windows.Forms.TabSizeMode]::Fixed
-        $tabs.ItemSize = New-Object System.Drawing.Size([int](112 * $k), [int](34 * $k))
+        $tabs.ItemSize = New-Object System.Drawing.Size([int](100 * $k), [int](34 * $k))
         $tabs.Padding = New-Object System.Drawing.Point([int](14 * $k), [int](5 * $k))
         $tabs.BackColor = $pageBg
         $form.Controls.Add($tabs)
@@ -449,7 +449,30 @@ function Open-WdSettings {
         $null = & $mkLabel $pKey "全局热键在任何程序前台时都会响应。`n若组合键已被系统或其它软件占用，保存后会提示注册失败并尽可能回退；AI 底部窗口被占用时会自动改用候选组合键。" 140 312 444 44 $sub $fSmall
         & $hkRefresh
 
-        # ===== 页签 4：系统优化 =====
+        # ===== 页签 4：验证码 =====
+        $pOtp = & $mkPage '验证码'
+        $chkOtpEnabled = & $mkCheck $pOtp '启用验证码助手（灵动岛面板出现「验证码」按钮）' 18 16 ([bool]$cfg.otp.enabled)
+        $chkOtpClip = & $mkCheck $pOtp '自动识别剪贴板里的验证码（复制含「验证码/code」的文本时捕获，10 分钟内同码去重）' 18 44 ([bool]$cfg.otp.clipboard)
+        $chkOtpHttp = & $mkCheck $pOtp '开启本机推送监听（手机装短信转发类 App，把验证码文本推到下面的地址即可捕获）' 18 72 ([bool]$cfg.otp.httpEnabled)
+        $null = & $mkLabel $pOtp '推送端口' 18 102 108 26 $sub $null
+        $numOtpPort = & $mkNum $pOtp 130 100 90 1024 65535 ([Math]::Max(1024, [int]$cfg.otp.httpPort))
+        $null = & $mkLabel $pOtp ('推送示例：http://127.0.0.1:' + $cfg.otp.httpPort + '/?code=123456  或 POST {"code":"123456"}（仅本机可访问）') 228 100 340 26 $sub $fSmall
+
+        $null = & $mkLabel $pOtp '─── 邮箱验证码（IMAP 轮询，可选）───' 18 138 540 24 $accent $fSmall
+        $chkOtpImap = & $mkCheck $pOtp '启用邮箱轮询（收件箱新邮件里的验证码会出现在列表里）' 18 162 ([bool]$cfg.otp.imapEnabled)
+        $null = & $mkLabel $pOtp '服务器' 18 196 108 26 $sub $null
+        $tbOtpHost = & $mkBox $pOtp ([string]$cfg.otp.imapHost) 130 194 200 28
+        $null = & $mkLabel $pOtp '端口' 344 196 60 26 $sub $null
+        $numOtpImapPort = & $mkNum $pOtp 404 194 90 1 65535 ([Math]::Max(1, [int]$cfg.otp.imapPort))
+        $null = & $mkLabel $pOtp '邮箱账号' 18 232 108 26 $sub $null
+        $tbOtpUser = & $mkBox $pOtp ([string]$cfg.otp.imapUser) 130 230 200 28
+        $null = & $mkLabel $pOtp '授权码' 344 232 60 26 $sub $null
+        $tbOtpPass = & $mkBox $pOtp ([string]$cfg.otp.imapPass) 404 230 130 28 $false $true
+        $null = & $mkLabel $pOtp '轮询间隔（秒）' 18 268 108 26 $sub $null
+        $numOtpInterval = & $mkNum $pOtp 130 266 90 20 3600 ([Math]::Max(20, [int]$cfg.otp.imapIntervalSec))
+        $null = & $mkLabel $pOtp "常用：QQ 邮箱 imap.qq.com:993 ｜ 163 邮箱 imap.163.com:993 ｜ Outlook outlook.office365.com:993。`n授权码不是登录密码：QQ/163 在邮箱设置里开启 IMAP 并生成授权码。账号与授权码只保存在本机 config\settings.json。" 18 302 560 40 $sub $fSmall
+
+        # ===== 页签 5：系统优化 =====
         $pOpt = & $mkPage '系统优化'
         $null = & $mkLabel $pOpt '一键优化包含以下清理项（全部为安全项，不改注册表、不删文档）：' 18 16 540 24 $sub $fSmall
         $chkTemp = & $mkCheck $pOpt '清理临时文件（%TEMP% 顶层文件，占用中的跳过）' 18 48 ([bool]$cfg.optimize.clearTemp)
@@ -643,7 +666,21 @@ function Open-WdSettings {
             $cfg.optimize.emptyRecycleBin = [bool]$chkRecycle.Checked
             $cfg.optimize.releaseMemory = [bool]$chkMem.Checked
             $cfg.optimize.autoMemory = [bool]$chkAutoMem.Checked
+            $cfg.otp.enabled = [bool]$chkOtpEnabled.Checked
+            $cfg.otp.clipboard = [bool]$chkOtpClip.Checked
+            $cfg.otp.httpEnabled = [bool]$chkOtpHttp.Checked
+            $cfg.otp.httpPort = [int]$numOtpPort.Value
+            $cfg.otp.imapEnabled = [bool]$chkOtpImap.Checked
+            $cfg.otp.imapHost = ([string]$tbOtpHost.Text).Trim()
+            $cfg.otp.imapPort = [int]$numOtpImapPort.Value
+            $cfg.otp.imapUser = ([string]$tbOtpUser.Text).Trim()
+            $cfg.otp.imapPass = [string]$tbOtpPass.Text
+            $cfg.otp.imapIntervalSec = [int]$numOtpInterval.Value
             try { Save-WdConfig $cfg } catch { Write-WdLog ("config save: " + $_.Exception.Message) }
+            try {
+                if ([bool]$cfg.otp.enabled) { Restart-WdOtpWatchers }
+                else { Stop-WdOtp }
+            } catch { Write-WdLog ("otp restart: " + $_.Exception.Message) }
 
             $script:WdTheme = Get-WdTheme $cfg.theme
             [void](Set-WdAutoStart ([bool]$chkAuto.Checked))

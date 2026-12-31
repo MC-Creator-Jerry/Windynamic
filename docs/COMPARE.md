@@ -99,3 +99,24 @@
 10. **发布**：版本 `2026.1231.1450`，README / 产品站 / Release / 产品清单同步，重新打包 x64 与 ARM64 实验包。
 
 验证：lint 通过；`-SelfTest` 116/116；离屏渲染 16 张通过；`-SmokeTest` 退出码 0（设置快捷键录制由探针脚本在真实窗口中验证：录制 Ctrl+Shift+1、冲突交换、Esc 取消、Backspace 清除、无修饰键拒绝、保存写盘后还原配置）。
+
+
+## 六、2026-12-31 第四轮（版本 2026.1231.1945）：验证码助手
+
+新增「随时收取验证码」能力，三通道捕获、一个列表展示：
+
+1. **剪贴板自动识别**：复制到含「验证码 / 校验码 / 动态码 / 口令 / code / OTP」的文本时自动提取 4–8 位数字码或 5–8 位大写字母数字混合码（1.2s 轮询节流，10 分钟内同码去重，过期项自动清理）；纯数字复制不误报。
+2. **手机短信推送**：本机 TcpListener 监听 `127.0.0.1:27131`（端口可配，仅本机可访问，无需管理员权限）。手机装「短信转发」类 App（如 SmsForwarder）配置 webhook：`GET http://127.0.0.1:27131/?code=123456`、`POST {"code":"123456"}` 或直接 POST 整条短信原文都能收；响应 `{"ok":true}`。
+3. **邮箱 IMAP 轮询**：设置 → 验证码 填 IMAP 服务器 / 账号 / 授权码（QQ `imap.qq.com:993`、163 `imap.163.com:993`、Outlook `outlook.office365.com:993`），独立 runspace 轮询（默认 60s）搜索近两天未读邮件，MIME encoded-word 与 base64 正文尽力解码后提取验证码，读完自动标已读；连接 / 登录失败不阻塞，错误记入日志。
+
+界面：灵动岛面板新增「验证码」胶囊按钮（面板 7 个按钮），独立「验证码助手」面板显示列表（来源 / 时间 / 验证码 / 点击复制 / 清空 / 最新码与去重提示）+ 空态使用指引；新验证码 toast 提醒（游戏模式下不打扰）；托盘新增「验证码助手」入口；设置新增「验证码」页签（总开关 / 剪贴板 / 推送端口 / IMAP 四项配置），保存后自动重启监听。
+
+实现要点与坑：
+
+- `modules/wd-otp.ps1`：UI 线程持有 `$OtpItems`（上限 8 条）与 10 分钟去重表；推送与 IMAP 在独立 runspace 里跑，经 `Synchronized ArrayList` 汇入 UI 线程提取，不卡界面。
+- **PowerShell 管道拆包坑（本轮最大坑）**：`return @($list)` 在列表只有 1 个元素时会被管道拆包成元素本身，导致 `Get-WdOtpItems` 返回哈希表、`.Count` 变成键数 4、`$items[0]` 为 null → 绘制报「不能对 Null 值表达式调用方法」；修复：`return ,@($list)` 逗号保数组。
+- **HttpListener 坑**：非管理员绑定任意端口需要 URLACL，会 Access Denied；改用 `TcpListener` 手写最小 HTTP 解析（请求头 + Content-Length + URL/JSON/form 编码提取 code，响应 200 JSON）。
+- **ArrayList.ToArray() 坑**：默认返回 `object[]`，传给 `GetString(byte[])` 抛异常 → 需 `[byte[]]` 转换；GET 无 body 时读循环要按「头已到、无 Content-Length 即 break」处理。
+- 修 wd-island 主循环插入块多余右括号导致的语法错误；if/else 跨行嵌套链改成显式缩进结构。
+
+验证：lint 通过；`-SelfTest` **134/134**（新增 18 项：otp 配置默认、7 种提取样例、3 种拒绝样例、去重 / 上限 / 清空）；渲染 18 张（新增验证码面板空态 / 有记录）；`-SmokeTest` exit 0（含验证码面板状态）；实测 `GET /?code=552019`、`POST {"code":"884320"}`、剪贴板关键词文本三条路径全部捕获成功。

@@ -115,6 +115,15 @@ function New-WdTray {
     $miHistory.Add_Click({ try { Show-WdAiDock 'history' } catch { } })
     [void]$menu.Items.Add($miHistory)
 
+    $miOtp = New-Object System.Windows.Forms.ToolStripMenuItem('验证码助手')
+    $miOtp.Add_Click({
+        try {
+            if ($script:IslForm -and -not $script:IslForm.IsDisposed) { Set-WdIslandState 'otp' }
+            else { Show-WdToast ('验证码助手在用：最新 ' + $(if (Get-WdOtpLatest) { Get-WdOtpLatest } else { '暂无' })) }
+        } catch { }
+    })
+    [void]$menu.Items.Add($miOtp)
+
     $miOpt = New-Object System.Windows.Forms.ToolStripMenuItem(('一键优化' + (Get-WdTrayHotkeySuffix 'Optimize')))
     $miOpt.Add_Click({ try { Invoke-WdOptimizeAction } catch { } })
     [void]$menu.Items.Add($miOpt)
@@ -218,5 +227,6 @@ function Stop-WdApp {
     try { Stop-WdGlow -Immediate $true } catch { }
     try { Stop-WdIsland } catch { }
     try { Stop-WdWidgets } catch { }
+    try { Stop-WdOtp } catch { }
     try { [System.Windows.Forms.Application]::Exit() } catch { }
 }

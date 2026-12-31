@@ -11,6 +11,7 @@ Add-Type -AssemblyName System.Windows.Forms
 . (Join-Path $script:WdRoot 'modules\wd-glow.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-optimize.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-history.ps1')
+. (Join-Path $script:WdRoot 'modules\wd-otp.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-ai.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-media.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-island.ps1')
@@ -154,5 +155,14 @@ Draw-WdWidgets $wg 290 200
 $wg.Dispose()
 $wb.Save((Join-Path $outDir 'widget.png'), [System.Drawing.Imaging.ImageFormat]::Png)
 $wb.Dispose()
+
+# 验证码助手面板（空 / 有记录）
+Clear-WdOtpItems
+Render-State 'otp' 480 258 'island_otp_empty.png'
+[void](Add-WdOtpItem -Code '482913' -Source '剪贴板')
+[void](Add-WdOtpItem -Code '728461' -Source '手机')
+[void](Add-WdOtpItem -Code 'G7K2M9' -Source '邮箱')
+Render-State 'otp' 480 258 'island_otp.png'
+Clear-WdOtpItems
 
 Write-Host ("RENDER_OK -> " + $outDir)

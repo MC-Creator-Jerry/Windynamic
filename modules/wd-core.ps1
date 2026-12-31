@@ -3,7 +3,7 @@
 
 if (-not $script:WdRoot) { $script:WdRoot = Split-Path -Parent $PSScriptRoot }
 
-$script:WdVersion = '2026.1231.1450'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
+$script:WdVersion = '2026.1231.1945'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
 $script:WdLogFile = Join-Path $script:WdRoot 'logs\windynamic.log'
 
 # ---------- logging ----------
@@ -126,6 +126,19 @@ function Get-WdDefaultConfig {
             enabled = $true
             repo = 'MC-Creator-Jerry/Windynamic'
             checkOnStart = $true
+        }
+        otp = @{
+            enabled = $true              # 验证码助手总开关
+            clipboard = $true            # 剪贴板自动识别验证码
+            httpEnabled = $true          # 本机 HTTP 推送监听（手机短信转发 App 可推送）
+            httpPort = 27131             # 监听端口（仅 127.0.0.1）
+            imapEnabled = $false         # 邮箱验证码轮询（IMAP）
+            imapHost = 'imap.qq.com'     # IMAP 服务器（QQ邮箱 imap.qq.com / 163 imap.163.com）
+            imapPort = 993
+            imapUser = ''                # 邮箱地址
+            imapPass = ''                # IMAP 授权码（不是登录密码）
+            imapIntervalSec = 60         # 轮询间隔秒
+            maxItems = 8                 # 列表最多保留条数
         }
         optimize = @{
             clearTemp = $true
