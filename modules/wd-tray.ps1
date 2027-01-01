@@ -124,6 +124,15 @@ function New-WdTray {
     })
     [void]$menu.Items.Add($miOtp)
 
+    $miNotify = New-Object System.Windows.Forms.ToolStripMenuItem('消息')
+    $miNotify.Add_Click({
+        try {
+            if ($script:IslForm -and -not $script:IslForm.IsDisposed) { Set-WdIslandState 'notify' }
+            else { Show-WdToast ('未读消息 ' + (Get-WdNotifyUnread) + ' 条') }
+        } catch { }
+    })
+    [void]$menu.Items.Add($miNotify)
+
     $miOpt = New-Object System.Windows.Forms.ToolStripMenuItem(('一键优化' + (Get-WdTrayHotkeySuffix 'Optimize')))
     $miOpt.Add_Click({ try { Invoke-WdOptimizeAction } catch { } })
     [void]$menu.Items.Add($miOpt)
@@ -228,5 +237,7 @@ function Stop-WdApp {
     try { Stop-WdIsland } catch { }
     try { Stop-WdWidgets } catch { }
     try { Stop-WdOtp } catch { }
+    try { Stop-WdNotify } catch { }
+    try { Stop-WdDevStatWatcher } catch { }
     try { [System.Windows.Forms.Application]::Exit() } catch { }
 }

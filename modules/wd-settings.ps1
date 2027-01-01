@@ -6,6 +6,21 @@ $script:WdHotkeyCaptureKey = ''
 
 function Get-WdSettingsPalette {
     $th = $script:WdTheme
+    if ($script:WdThemeIsLight) {
+        # 浅色模式：设置窗口跟随浅色配色
+        return @{
+            Fg    = [System.Drawing.Color]::FromArgb(255, 22, 32, 51)
+            Sub   = [System.Drawing.Color]::FromArgb(255, 96, 112, 140)
+            Accent = $th.Accent
+            Accent2 = $th.Accent2
+            BoxBg = [System.Drawing.Color]::FromArgb(255, 255, 255, 255)
+            PageBg = [System.Drawing.Color]::FromArgb(255, 243, 246, 252)
+            BtnBg = [System.Drawing.Color]::FromArgb(255, 240, 244, 252)
+            BtnHover = [System.Drawing.Color]::FromArgb(255, 221, 230, 246)
+            Track = [System.Drawing.Color]::FromArgb(255, 213, 221, 236)
+            Danger = $th.Danger
+        }
+    }
     return @{
         Fg    = [System.Drawing.Color]::FromArgb(255, 232, 238, 248)
         Sub   = [System.Drawing.Color]::FromArgb(255, 148, 163, 184)
@@ -192,7 +207,7 @@ function Open-WdSettings {
         $tabs.SetBounds([int](16 * $k), [int](78 * $k), [int](608 * $k), [int](462 * $k))
         $tabs.DrawMode = [System.Windows.Forms.TabDrawMode]::OwnerDrawFixed
         $tabs.SizeMode = [System.Windows.Forms.TabSizeMode]::Fixed
-        $tabs.ItemSize = New-Object System.Drawing.Size([int](100 * $k), [int](34 * $k))
+        $tabs.ItemSize = New-Object System.Drawing.Size([int](86 * $k), [int](34 * $k))
         $tabs.Padding = New-Object System.Drawing.Point([int](14 * $k), [int](5 * $k))
         $tabs.BackColor = $pageBg
         $form.Controls.Add($tabs)
@@ -348,6 +363,11 @@ function Open-WdSettings {
         $themeItems = @('cyan', 'violet', 'amber', 'emerald')
         $themeIdx = [Array]::IndexOf($themeItems, [string]$cfg.theme)
         $cbTheme = & $mkCombo $pUi 130 16 160 $themeItems $(if ($themeIdx -lt 0) { 0 } else { $themeIdx })
+        $null = & $mkLabel $pUi '显示模式' 320 18 70 26 $sub $null
+        $modeItems = @('深色', '浅色', '自动（按时间切换）')
+        $modeIdx = 0
+        if ([string]$cfg.appearance.mode -eq 'light') { $modeIdx = 1 } elseif ([string]$cfg.appearance.mode -eq 'auto') { $modeIdx = 2 }
+        $cbMode = & $mkCombo $pUi 392 16 154 $modeItems $modeIdx
         $null = & $mkLabel $pUi '灵动岛位置' 18 54 108 26 $sub $null
         $posIdx = $(if ([string]$cfg.island.position -eq 'bottom') { 1 } else { 0 })
         $cbPos = & $mkCombo $pUi 130 52 160 @('屏幕顶部', '屏幕底部') $posIdx
@@ -357,16 +377,28 @@ function Open-WdSettings {
 
         $chkAuto = & $mkCheck $pUi '开机自启动（用 wscript 无窗口启动）' 18 126 ([bool](Test-WdAutoStart))
         $chkIsland = & $mkCheck $pUi '显示灵动岛' 18 154 ([bool]$cfg.island.enabled)
-        $chkWidgets = & $mkCheck $pUi '显示桌面小组件（固定在桌面层，可拖动，双击打开面板）' 18 182 ([bool]$cfg.widgets.enabled)
+        $chkWidgets = & $mkCheck $pUi '显示桌面小组件（固定在桌面层，可拖动，双击打开面板，右键调显示内容）' 18 182 ([bool]$cfg.widgets.enabled)
         $chkCycle = & $mkCheck $pUi '收起态每 4 秒在「CPU/内存」与「实时网速」之间轮播' 18 210 ([bool]$cfg.island.compactCycle)
-        $chkFullscreen = & $mkCheck $pUi '游戏 / 全屏视频时自动收起到屏幕顶部小胶囊，并隐藏小组件与 AI 底部窗口' 18 238 ([bool]$cfg.island.autoHideFullscreen)
-        $chkFade = & $mkCheck $pUi '灵动岛被其他窗口压住且鼠标不在上面时自动半透明（移上去立刻恢复）' 18 266 ([bool]$cfg.island.smartFade)
-        $chkHotkeys = & $mkCheck $pUi '启用全局热键' 18 294 ([bool]$cfg.hotkeys.enabled)
-        $chkGlow = & $mkCheck $pUi 'AI 对话时屏幕四周显示流光特效（类 Apple Intelligence 氛围光）' 18 322 ([bool]$cfg.ai.glow)
-        $null = & $mkLabel $pUi (Get-WdHotkeySummaryText) 18 356 566 20 $sub $fSmall
-        $null = & $mkLabel $pUi '音乐播放时收起态自动变成音乐胶囊：点右侧图标切换播放/暂停，点胶囊其他区域展开面板。' 18 378 566 20 $sub $fSmall
+        $chkSeconds = & $mkCheck $pUi '灵动岛时间显示到秒（HH:mm:ss）' 18 238 ([bool]$cfg.island.showSeconds)
+        $chkFullscreen = & $mkCheck $pUi '游戏 / 全屏视频时自动收起到屏幕顶部小胶囊，并隐藏小组件与 AI 底部窗口' 18 266 ([bool]$cfg.island.autoHideFullscreen)
+        $chkFade = & $mkCheck $pUi '灵动岛被其他窗口压住且鼠标不在上面时自动半透明（移上去立刻恢复）' 18 294 ([bool]$cfg.island.smartFade)
+        $chkHotkeys = & $mkCheck $pUi '启用全局热键' 18 322 ([bool]$cfg.hotkeys.enabled)
+        $chkGlow = & $mkCheck $pUi 'AI 对话时屏幕四周显示流光特效（类 Apple Intelligence 氛围光）' 18 350 ([bool]$cfg.ai.glow)
+        $null = & $mkLabel $pUi '显示模式「自动」= 8:00–19:00 浅色，其余时间深色；切换即刻生效，无需重启。' 18 384 566 20 $sub $fSmall
+        $null = & $mkLabel $pUi '音乐播放时收起态自动变成音乐胶囊：点右侧图标切换播放/暂停，点胶囊其他区域展开面板。' 18 406 566 20 $sub $fSmall
 
-        # ===== 页签 3：快捷键 =====
+        # ===== 页签 3：小组件 =====
+        $pWdg = & $mkPage '小组件'
+        $null = & $mkLabel $pWdg '桌面小组件显示内容（也可右键小组件快速调整，保存后立即生效）：' 18 12 540 22 $sub $fSmall
+        $chkWdgClock = & $mkCheck $pWdg '时钟与日期' 18 42 ([bool]$cfg.widgets.showClock)
+        $chkWdgCpu = & $mkCheck $pWdg 'CPU 占用' 18 70 ([bool]$cfg.widgets.showCpu)
+        $chkWdgMem = & $mkCheck $pWdg '内存占用' 18 98 ([bool]$cfg.widgets.showMem)
+        $chkWdgDisk = & $mkCheck $pWdg '磁盘占用（C 盘）' 18 126 ([bool]$cfg.widgets.showDisk)
+        $chkWdgNet = & $mkCheck $pWdg '实时网速（上行 / 下行）' 18 154 ([bool]$cfg.widgets.showNet)
+        $chkWdgBattery = & $mkCheck $pWdg '电池 / 充电状态' 18 182 ([bool]$cfg.widgets.showBattery)
+        $null = & $mkLabel $pWdg "小组件固定在桌面层，可拖动；双击打开灵动岛面板。`n隐藏全部内容时只保留强调条与状态点；高度随显示内容自动变化。" 18 216 540 40 $sub $fSmall
+
+        # ===== 页签 4：快捷键 =====
         $pKey = & $mkPage '快捷键'
         $null = & $mkLabel $pKey '点击下面的输入框，然后直接按下想要的组合键（至少包含 Ctrl / Alt / Shift / Win 之一）' 18 12 566 22 $sub $fSmall
         $null = & $mkLabel $pKey '录制中按 Esc 取消；按 Backspace / Delete 清除绑定；与其它动作冲突时自动交换。保存后立即生效。' 18 32 566 22 $sub $fSmall
@@ -632,8 +664,16 @@ function Open-WdSettings {
             $cfg.island.enabled = [bool]$chkIsland.Checked
             $cfg.widgets.enabled = [bool]$chkWidgets.Checked
             $cfg.island.compactCycle = [bool]$chkCycle.Checked
+            $cfg.island.showSeconds = [bool]$chkSeconds.Checked
             $cfg.island.autoHideFullscreen = [bool]$chkFullscreen.Checked
             $cfg.island.smartFade = [bool]$chkFade.Checked
+            $cfg.appearance.mode = @('dark', 'light', 'auto')[$cbMode.SelectedIndex]
+            $cfg.widgets.showClock = [bool]$chkWdgClock.Checked
+            $cfg.widgets.showCpu = [bool]$chkWdgCpu.Checked
+            $cfg.widgets.showMem = [bool]$chkWdgMem.Checked
+            $cfg.widgets.showDisk = [bool]$chkWdgDisk.Checked
+            $cfg.widgets.showNet = [bool]$chkWdgNet.Checked
+            $cfg.widgets.showBattery = [bool]$chkWdgBattery.Checked
             $cfg.hotkeys.enabled = [bool]$chkHotkeys.Checked
             $hkSave = @{}
             foreach ($it in $hkItems) {
@@ -668,8 +708,12 @@ function Open-WdSettings {
                 if ([bool]$cfg.otp.enabled) { Restart-WdOtpWatchers }
                 else { Stop-WdOtp }
             } catch { Write-WdLog ("otp restart: " + $_.Exception.Message) }
+            try {
+                if ([bool]$cfg.notify.enabled) { Restart-WdNotifyWatchers }
+                else { Stop-WdNotify }
+            } catch { Write-WdLog ("notify restart: " + $_.Exception.Message) }
 
-            $script:WdTheme = Get-WdTheme $cfg.theme
+            Update-WdThemeMode
             [void](Set-WdAutoStart ([bool]$chkAuto.Checked))
             try {
                 if (-not [bool]$cfg.ai.glow) { Stop-WdGlow -Immediate $true }
@@ -682,6 +726,7 @@ function Open-WdSettings {
                     $script:IslForm.BackColor = $script:WdTheme.BgBottom
                     $script:IslDimDirty = $false
                     $script:IslLastGeoKey = ''
+                    Update-WdIslandTarget
                     Apply-WdIslandGeometry
                     $script:IslForm.Invalidate()
                 }
@@ -690,7 +735,13 @@ function Open-WdSettings {
 
             if ($cfg.widgets.enabled) {
                 if (-not (Test-WdWidgetsVisible)) { Start-WdWidgets }
-                else { $script:WdgForm.BackColor = $script:WdTheme.BgBottom; $script:WdgForm.Invalidate() }
+                else {
+                    $wb = Get-WdWidgetsBounds
+                    $script:WdgForm.SetBounds($wb.X, $wb.Y, $wb.W, $wb.H)
+                    try { [WdNative]::SetRoundRegion($script:WdgForm.Handle, $wb.W, $wb.H, [int][Math]::Round(24 * $script:WdScale)) } catch { }
+                    $script:WdgForm.BackColor = $script:WdTheme.BgBottom
+                    $script:WdgForm.Invalidate()
+                }
             } else { Stop-WdWidgets }
 
             if ($script:DockForm -and -not $script:DockForm.IsDisposed) {

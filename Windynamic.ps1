@@ -42,6 +42,8 @@ if ($SelfTest) {
     . (Join-Path $script:WdRoot 'modules\wd-optimize.ps1')
     . (Join-Path $script:WdRoot 'modules\wd-history.ps1')
     . (Join-Path $script:WdRoot 'modules\wd-otp.ps1')
+    . (Join-Path $script:WdRoot 'modules\wd-notify.ps1')
+    . (Join-Path $script:WdRoot 'modules\wd-devstat.ps1')
     . (Join-Path $script:WdRoot 'modules\wd-ai.ps1')
     . (Join-Path $script:WdRoot 'modules\wd-update.ps1')
     . (Join-Path $script:WdRoot 'modules\wd-media.ps1')
@@ -89,6 +91,8 @@ foreach ($nm in @('Panel', 'AiDock')) {
 . (Join-Path $script:WdRoot 'modules\wd-optimize.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-history.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-otp.ps1')
+. (Join-Path $script:WdRoot 'modules\wd-notify.ps1')
+. (Join-Path $script:WdRoot 'modules\wd-devstat.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-ai.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-update.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-media.ps1')
@@ -107,7 +111,7 @@ try {
 } catch { $script:WdScale = 1.0 }
 
 $script:WdCfg = Get-WdConfig
-$script:WdTheme = Get-WdTheme ([string]$script:WdCfg.theme)
+Update-WdThemeMode
 Write-WdLog ("Windynamic " + $script:WdVersion + " starting (arch=" + (Get-WdArch) + ", ps=" + $PSVersionTable.PSVersion.ToString() + $(if (Test-WdArm64) { ', ARM64 EXPERIMENTAL BUILD - NOT TESTED ON REAL HARDWARE' } else { '' }) + ")")
 
 # ---------- 启动 ----------
@@ -116,6 +120,8 @@ if (-not $NoIsland -and $script:WdCfg.island.enabled) { Start-WdIsland }
 if (-not $NoWidgets -and $script:WdCfg.widgets.enabled) { Start-WdWidgets }
 try { Start-WdMediaWatcher } catch { }
 try { if ($script:WdCfg.otp.enabled) { Start-WdOtp } } catch { }
+try { if ($script:WdCfg.notify.enabled) { Start-WdNotify } } catch { }
+try { Start-WdDevStatWatcher } catch { }
 try { Register-WdHotkeys } catch { }
 if ($AiDock) { try { Show-WdAiDock 'chat' } catch { } }
 
@@ -221,6 +227,8 @@ if ($SmokeTest) {
                 11 { Set-WdIslandState 'compact' }
                 12 { [void](Add-WdOtpItem -Code '482913' -Source '自测'); Set-WdIslandState 'otp' }
                 13 { Set-WdIslandState 'compact' }
+                14 { [void](Add-WdNotifyItem -Title '冒烟测试' -Text '这是一条自测消息' -Source '自测'); Set-WdIslandState 'notify' }
+                15 { Set-WdIslandState 'compact' }
                 default {
                     $script:WdSmokeTimer.Stop()
                     Write-WdLog 'smoke ok'

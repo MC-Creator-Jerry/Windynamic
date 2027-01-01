@@ -9,6 +9,9 @@ $script:WdMedia = [hashtable]::Synchronized(@{
     Title = ''
     Artist = ''
     App = ''
+    DominantColor = ''      # 封面主色 #RRGGBB（呼吸点颜色来源，空表示无）
+    ColorAt = [DateTime]::MinValue
+    LastThumbKey = ''
     CheckedAt = [DateTime]::MinValue
 })
 $script:WdMediaRun = [hashtable]::Synchronized(@{ Running = $false; Command = ''; PollMs = 2000 })
@@ -24,6 +27,7 @@ function Start-WdMediaWatcher {
         [void]$ps.AddScript({
             param($State, $Run)
             Add-Type -AssemblyName System.Runtime.WindowsRuntime -ErrorAction SilentlyContinue
+            Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
             $asTaskGeneric = $null
             $mgr = $null
             try {
@@ -44,6 +48,58 @@ function Start-WdMediaWatcher {
                     if ($t.Wait(2500)) { return $t.Result }
                 } catch { }
                 return $null
+            }
+            # 取媒体封面（SMTC 缩略图）主色：统计出现最多的颜色（轻微偏向饱和色），
+            # 亮度压到 90-210 之间保证深浅背景下呼吸点都可见。
+            function Get-WdThumbDominantColor {
+                param($Mp)
+                try {
+                    $ref = $Mp.GetThumbnail()
+                    if (-not $ref) { return '' }
+                    $streamType = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime]
+                    $s2 = Await-Op ($ref.OpenReadAsync()) $streamType
+                    if (-not $s2) { return '' }
+                    $size = [int]$s2.Size
+                    if ($size -le 0 -or $size -gt 8388608) { return '' }
+                    $dr = New-Object Windows.Storage.Streams.DataReader($s2)
+                    $loadType = [uint32]
+                    $n = Await-Op ($dr.LoadAsync([uint32]$size)) $loadType
+                    if (-not $n -or $n -lt $size) { try { $dr.Close() } catch { }; return '' }
+                    $bytes = New-Object byte[] $n
+                    $dr.ReadBytes($bytes)
+                    try { $dr.Close() } catch { }
+                    $ms = New-Object System.IO.MemoryStream(, $bytes)
+                    $bmp = New-Object System.Drawing.Bitmap($ms)
+                    $small = New-Object System.Drawing.Bitmap($bmp, 24, 24)
+                    $bmp.Dispose()
+                    $scores = @{}
+                    for ($y = 0; $y -lt 24; $y++) {
+                        for ($x = 0; $x -lt 24; $x++) {
+                            $c = $small.GetPixel($x, $y)
+                            $r5 = ($c.R -shr 4) -band 15; $g5 = ($c.G -shr 4) -band 15; $b5 = ($c.B -shr 4) -band 15
+                            $key = ($r5 -shl 8) -bor ($g5 -shl 4) -bor $b5
+                            $sat = [Math]::Max($r5, [Math]::Max($g5, $b5)) - [Math]::Min($r5, [Math]::Min($g5, $b5))
+                            if ($scores.ContainsKey($key)) { $scores[$key] += (1.0 + $sat * 0.35) }
+                            else { $scores[$key] = (1.0 + $sat * 0.35) }
+                        }
+                    }
+                    $small.Dispose()
+                    $best = 0; $bestScore = -1.0
+                    foreach ($k in $scores.Keys) { if ($scores[$k] -gt $bestScore) { $bestScore = $scores[$k]; $best = $k } }
+                    if ($bestScore -le 0) { return '' }
+                    $r = (($best -shr 8) -band 15) * 17
+                    $g = (($best -shr 4) -band 15) * 17
+                    $b = ($best -band 15) * 17
+                    $lum = 0.2126 * $r + 0.7152 * $g + 0.0722 * $b
+                    if ($lum -lt 90) {
+                        $f = [Math]::Min(3.0, 90.0 / [Math]::Max(1.0, $lum))
+                        $r = [Math]::Min(255, [int]($r * $f)); $g = [Math]::Min(255, [int]($g * $f)); $b = [Math]::Min(255, [int]($b * $f))
+                    } elseif ($lum -gt 210) {
+                        $f = 210.0 / [Math]::Max(1.0, $lum)
+                        $r = [int]($r * $f); $g = [int]($g * $f); $b = [int]($b * $f)
+                    }
+                    return ('#{0:X2}{1:X2}{2:X2}' -f $r, $g, $b)
+                } catch { return '' }
             }
             $lastPoll = [DateTime]::MinValue
             try {
@@ -87,6 +143,19 @@ function Start-WdMediaWatcher {
                                         $artist = [string]$mp.Artist
                                     }
                                 } catch { }
+                                # 封面主色：正在播放且曲目变化（或超过 40 秒未刷新）时取一次缩略图
+                                if ($playing -and $mp) {
+                                    $key = $title + '|' + $artist
+                                    $stale = ((Get-Date) - $State.ColorAt).TotalSeconds -gt 40
+                                    if (($key -ne [string]$State.LastThumbKey) -or $stale) {
+                                        $State.LastThumbKey = $key
+                                        $col = Get-WdThumbDominantColor $mp
+                                        try {
+                                            $State.DominantColor = [string]$col
+                                            $State.ColorAt = Get-Date
+                                        } catch { }
+                                    }
+                                }
                                 $State.Active = $true
                                 $State.Playing = $playing
                                 $State.Title = $title
@@ -99,6 +168,7 @@ function Start-WdMediaWatcher {
                                 $State.Title = ''
                                 $State.Artist = ''
                                 $State.App = ''
+                                $State.DominantColor = ''
                                 $State.CheckedAt = Get-Date
                             }
                         } catch { }
@@ -156,5 +226,7 @@ function Reset-WdMediaState {
         $script:WdMedia.Title = ''
         $script:WdMedia.Artist = ''
         $script:WdMedia.App = ''
+        $script:WdMedia.DominantColor = ''
+        $script:WdMedia.LastThumbKey = ''
     } catch { }
 }

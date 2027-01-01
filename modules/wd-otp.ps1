@@ -175,7 +175,7 @@ function Start-WdOtp {
                                     $idx = $txt.IndexOf("`r`n`r`n")
                                     if ($idx -ge 0) {
                                         $headEnd = $idx
-                                        $m = [regex]::Match($txt, 'Content-Length://s*(//d+)', 'IgnoreCase')
+                                        $m = [regex]::Match($txt, 'Content-Length:\s*(\d+)', 'IgnoreCase')
                                         if ($m.Success) { $bodyLen = [int]$m.Groups[1].Value }
                                     }
                                 }

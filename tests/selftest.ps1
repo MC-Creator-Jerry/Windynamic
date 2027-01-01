@@ -315,5 +315,71 @@ Clear-WdOtpItems
 Check 'otp clear empties list' ((Get-WdOtpItems).Count -eq 0 -and [string](Get-WdOtpLatest) -eq '')
 $script:WdCfg = $otpSavedCfg
 
+# --- notify（消息通知）---
+$script:WdCfg = Get-WdConfig
+$notifySavedCfg = $script:WdCfg
+Check 'notify config defaults' ([int]$script:WdCfg.notify.port -eq 27132 -and [bool]$script:WdCfg.notify.enabled)
+Check 'notify add returns new' ([bool](Add-WdNotifyItem -Title '标题一' -Text '内容一' -Source '自测'))
+Check 'notify unread counts' ((Get-WdNotifyUnread) -eq 1)
+Check 'notify add second' ([bool](Add-WdNotifyItem -Title '标题二' -Text '内容二'))
+Check 'notify newest first' ([string](Get-WdNotifyItems)[0].Title -eq '标题二')
+Check 'notify empty rejected' (-not (Add-WdNotifyItem -Title '' -Text ''))
+Check 'notify dedupe burst' (-not (Add-WdNotifyItem -Title '标题二' -Text '内容二'))
+Mark-WdNotifyRead 0
+Check 'notify mark read' ((Get-WdNotifyUnread) -eq 1)
+$savedNotifyMax = [int]$script:WdCfg.notify.maxItems
+$script:WdCfg.notify.maxItems = 3
+[void](Add-WdNotifyItem -Title '三' -Text '3'); [void](Add-WdNotifyItem -Title '四' -Text '4'); [void](Add-WdNotifyItem -Title '五' -Text '5')
+Check 'notify list cap enforced' ((Get-WdNotifyItems).Count -eq 3)
+$script:WdCfg.notify.maxItems = $savedNotifyMax
+Clear-WdNotifyItems
+Check 'notify clear empties' ((Get-WdNotifyItems).Count -eq 0 -and (Get-WdNotifyUnread) -eq 0)
+# Update-WdNotify 汇入（Pending 队列 → 列表）
+$script:NotifyShared.Pending.Add(@{ Title = '推送标题'; Text = '推送内容'; Source = '测试' }) | Out-Null
+Check 'notify drain pending' ([bool](Update-WdNotify) -and [string](Get-WdNotifyItems)[0].Title -eq '推送标题' -and (Get-WdNotifyUnread) -eq 1)
+Clear-WdNotifyItems
+$script:WdCfg = $notifySavedCfg
+
+# --- devstat（设备状态）---
+Check 'devstat defaults off' (([bool]$script:WdDevStat.Mic) -eq $false -and ([bool]$script:WdDevStat.Cam) -eq $false -and ([bool]$script:WdDevStat.Rec) -eq $false)
+# 多显示器机器上「显示器」图标可能常亮，取基线数比较（返回 ArrayList，用 .Count 取条数）
+$devBaseline = (Get-WdDevIconList).Count
+Check 'dev icon baseline sane' ($devBaseline -ge 0 -and $devBaseline -le 1)
+$script:WdDevStat.Mic = $true
+$devList = Get-WdDevIconList
+Check 'dev icon mic shows' ($devList.Count -eq ($devBaseline + 1) -and [string]$devList[0].Glyph -eq 'mic')
+$script:WdDevStat.Cam = $true; $script:WdDevStat.Rec = $true
+Check 'dev icon three shows' ((Get-WdDevIconList).Count -eq ($devBaseline + 3))
+Reset-WdDevStat
+Check 'dev icon reset' ((Get-WdDevIconList).Count -eq $devBaseline)
+Check 'glyph mic nonempty' ((Get-WdGlyph 'mic').Length -eq 1)
+Check 'glyph bell nonempty' ((Get-WdGlyph 'bell').Length -eq 1)
+Check 'glyph monitor nonempty' ((Get-WdGlyph 'monitor').Length -eq 1)
+Check 'compact extra width idle baseline' ((Get-WdCompactExtraWidth) -eq (17 * $devBaseline))
+$script:WdCfg.island.showSeconds = $true
+Check 'compact extra width seconds' ((Get-WdCompactExtraWidth) -ge 36)
+$script:WdCfg.island.showSeconds = $false
+
+# --- theme（深浅模式）---
+$thLight = Get-WdTheme 'cyan' -Light
+Check 'light theme is light' ($thLight.Text.R -lt 60 -and $thLight.BgBottom.R -gt 180)
+$thDark = Get-WdTheme 'cyan'
+Check 'dark theme is dark' ($thDark.Text.R -gt 200 -and $thDark.BgBottom.R -lt 40)
+Check 'light accent unchanged' ($thLight.Accent.R -eq $thDark.Accent.R -and $thLight.Accent.G -eq $thDark.Accent.G)
+$savedAppMode = 'dark'
+try { $savedAppMode = [string]$script:WdCfg.appearance.mode } catch { }
+$script:WdCfg.appearance.mode = 'dark'
+$null = Update-WdThemeMode
+Check 'theme mode dark applies' (-not [bool]$script:WdThemeIsLight)
+$script:WdCfg.appearance.mode = 'light'
+$themeChanged = Update-WdThemeMode
+Check 'theme mode light applies' ([bool]$themeChanged -and [bool]$script:WdThemeIsLight)
+$script:WdCfg.appearance.mode = $savedAppMode
+[void](Update-WdThemeMode)
+
+# --- 截图工具识别（进程名正则口径与 Update-WdFullscreenMode 一致）---
+Check 'screenshot proc name matches' ('screenclipe' -match '^(screenclipe|snippingtool|snipaste|sharex|greenshot|lightshot|lightscreen|gyazo|gyazowin|picpick|hprsnap|fscapture|flameshot|ksnip|snagit)$')
+Check 'game proc not screenshot' ('explorer' -notmatch '^(screenclipe|snippingtool|snipaste|sharex|greenshot|lightshot|lightscreen|gyazo|gyazowin|picpick|hprsnap|fscapture|flameshot|ksnip|snagit)$')
+
 Write-Host ("SELFTEST_RESULT pass={0} fail={1}" -f $script:SelftestPass, $script:SelftestFail)
 $script:SelftestExit = $(if ($script:SelftestFail -eq 0) { 0 } else { 1 })

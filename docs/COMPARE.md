@@ -157,3 +157,19 @@
 - Region 外的窗口区域不参与命中测试，鼠标点击自动穿透到下层窗口，交互行为不变。
 
 验证：lint 通过；`-SelfTest` 134/134；渲染 18 张；`-SmokeTest` exit 0。
+
+---
+
+## 九、2026-12-31 第八轮（版本 2026.1231.2327）：设备状态图标条 + 消息通知 + 浅色模式
+
+对比同类（macOS 灵动岛的设备指示、Windows 11 任务栏通知铃铛、PowerToys 的主题跟随）补齐七项：
+
+1. **设备状态图标条**（对齐 macOS 灵动岛顶部图标行）：麦克风 / 摄像头占用用 CapabilityAccessManager 注册表（LastUsedTimeStop 为 0 即使用中），录屏用常见录屏软件进程名单，上传 >100 KB/s / 多显示器 / 音频波形分别来自网速采样、Screen.AllScreens、SMTC 播放态；后台 runspace 3 秒轮询不卡 UI；图标条出现时胶囊宽度平滑加宽（+17/个）。
+2. **消息通知**（对齐任务栏 ActionCenter 铃铛）：新模块 wd-notify.ps1，TcpListener 27132 仅本机，GET / POST JSON / 纯文本均可推送；收起态右侧 E7E7 铃铛 + 未读红点数；notify 面板列表 / 复制 / 清空；面板第 8 按钮「消息」与托盘入口。
+3. **封面主色呼吸点**：SMTC TryGetMediaPropertiesAsync → GetThumbnail → OpenReadAsync → DataReader 读字节 → 24×24 直方图取众数色（饱和度加权、亮度钳 90–210），呼吸点 0.22 缓动；无封面回退主题色。
+4. **截图误判修复**：IsFullscreenForeground 命中后查前台进程名（GetForegroundProcessName 新增），命中 screenclipe / snippingtool / snipaste / sharex 等名单 → IslShotMode：快速收起（0.74 / 12ms）但不显示「游戏」标签。
+5. **时间到秒**：island.showSeconds，刷新间隔 900ms→500ms，胶囊加宽 36。
+6. **浅色模式**：Get-WdTheme -Light 全套配色；appearance.mode dark/light/auto（auto = 8:00–19:00 浅色）；Update-WdThemeMode + Invoke-WdThemeRefresh；设置窗口调色板与 DWM 标题栏（SetDarkTitleBarEx 带参数）跟随；主循环 30 秒检查自动切换。
+7. **小组件右键菜单 + 设置页签**：ContextMenuStrip 六项内容开关（即时生效写盘 + 重设 Region），高度按可见行自适应；设置 7 页签（86px 页签宽）。
+
+验证：lint 通过；SelfTest 162/162；渲染 22 张；SmokeTest exit 0。

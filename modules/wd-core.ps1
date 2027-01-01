@@ -3,7 +3,7 @@
 
 if (-not $script:WdRoot) { $script:WdRoot = Split-Path -Parent $PSScriptRoot }
 
-$script:WdVersion = '2026.1231.2148'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
+$script:WdVersion = '2026.1231.2327'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
 $script:WdLogFile = Join-Path $script:WdRoot 'logs\windynamic.log'
 
 # ---------- logging ----------
@@ -89,11 +89,28 @@ function Get-WdDefaultConfig {
             autoHideFullscreen = $true    # 全屏应用（游戏/视频）时自动收起为顶部小胶囊，并隐藏小组件
             smartFade = $true             # 收起态胶囊被其他窗口遮挡且鼠标不在上面时自动半透明
             fadeAlpha = 150               # 被遮挡时的透明度（0-255）
+            showSeconds = $false          # 灵动岛时间显示到秒（HH:mm:ss）
         }
         widgets = @{
             enabled = $true
             x = -1
             y = -1
+            showClock = $true             # 时钟与日期
+            showCpu = $true               # CPU 占用条
+            showMem = $true               # 内存占用条
+            showDisk = $true              # 磁盘占用条
+            showNet = $true               # 实时网速
+            showBattery = $true           # 电池徽标
+        }
+        appearance = @{
+            mode = 'dark'                 # 深色 dark / 浅色 light / 自动 auto（按时间切换）
+        }
+        notify = @{
+            enabled = $true               # 消息通知总开关
+            httpEnabled = $true           # 本机 HTTP 推送监听
+            port = 27132                  # 监听端口（仅 127.0.0.1）
+            showToast = $true             # 收到消息时灵动岛弹提示
+            maxItems = 20                 # 列表最多保留条数
         }
         ai = @{
             baseUrl = 'https://api.openai.com/v1'
@@ -197,7 +214,7 @@ function Convert-WdHexColor {
 }
 
 function Get-WdTheme {
-    param([string]$Name = 'cyan')
+    param([string]$Name = 'cyan', [switch]$Light)
     $palettes = @{
         cyan    = @{ Accent = '#38BDF8'; Accent2 = '#6366F1' }
         violet  = @{ Accent = '#A78BFA'; Accent2 = '#6366F1' }
@@ -206,6 +223,26 @@ function Get-WdTheme {
     }
     $p = $palettes[$Name]
     if (-not $p) { $p = $palettes['cyan'] }
+    if ($Light) {
+        # 浅色模式：浅底深字，强调色不变；Good/Warn/Danger 加深以保证浅底可读
+        return @{
+            Accent    = (Convert-WdHexColor $p.Accent)
+            Accent2   = (Convert-WdHexColor $p.Accent2)
+            AccentDim = (Convert-WdHexColor $p.Accent 110)
+            BgTop     = [System.Drawing.Color]::FromArgb(255, 245, 248, 253)
+            BgBottom  = [System.Drawing.Color]::FromArgb(255, 224, 231, 243)
+            Card      = [System.Drawing.Color]::FromArgb(255, 255, 255, 255)
+            Text      = [System.Drawing.Color]::FromArgb(255, 22, 32, 51)
+            Sub       = [System.Drawing.Color]::FromArgb(255, 96, 112, 140)
+            Track     = [System.Drawing.Color]::FromArgb(255, 213, 221, 236)
+            Border    = [System.Drawing.Color]::FromArgb(255, 184, 196, 218)
+            Btn       = [System.Drawing.Color]::FromArgb(255, 240, 244, 252)
+            BtnHover  = [System.Drawing.Color]::FromArgb(255, 221, 230, 246)
+            Good      = (Convert-WdHexColor '#0E9F6E')
+            Warn      = (Convert-WdHexColor '#B45309')
+            Danger    = (Convert-WdHexColor '#DC2626')
+        }
+    }
     return @{
         Accent    = (Convert-WdHexColor $p.Accent)
         Accent2   = (Convert-WdHexColor $p.Accent2)
@@ -224,6 +261,25 @@ function Get-WdTheme {
         Danger    = [System.Drawing.Color]::FromArgb(255, 248, 113, 113)
     }
 }
+
+# 深浅模式解析：dark/light 固定；auto 按时间段（8:00-19:00 浅色，其余深色）。
+# 返回 $true 表示浅色状态发生了切换（调用方应刷新各窗口颜色）。
+function Update-WdThemeMode {
+    $mode = 'dark'
+    try { $mode = [string]$script:WdCfg.appearance.mode } catch { }
+    if ($mode -notin @('dark', 'light', 'auto')) { $mode = 'dark' }
+    $light = $false
+    if ($mode -eq 'light') { $light = $true }
+    elseif ($mode -eq 'auto') {
+        $h = [int](Get-Date).Hour
+        $light = ($h -ge 8 -and $h -lt 19)
+    }
+    $prev = $script:WdThemeIsLight
+    $script:WdThemeIsLight = $light
+    $script:WdTheme = Get-WdTheme ([string]$script:WdCfg.theme) -Light:$light
+    return ($light -ne $prev)
+}
+$script:WdThemeIsLight = $false
 
 # ---------- drawing helpers ----------
 function New-WdRoundRectPath {
@@ -350,7 +406,10 @@ function Set-WdDarkTitleBar {
     param($Form)
     try {
         if ($Form -and $Form.IsHandleCreated -and ('WdNative' -as [type])) {
-            [void][WdNative]::SetDarkTitleBar($Form.Handle)
+            # 浅色模式用浅色标题栏（DWMWA_USE_IMMERSIVE_DARK_MODE = 20，0 表示浅色）
+            $dark = 1
+            try { if ($script:WdThemeIsLight) { $dark = 0 } } catch { }
+            [void][WdNative]::SetDarkTitleBar($Form.Handle, $dark)
         }
     } catch { }
 }
@@ -401,6 +460,11 @@ function Get-WdGlyph {
         'timer'    { return [string][char]0xE823 }
         'new'      { return [string][char]0xE710 }
         'history'  { return [string][char]0xE81C }
+        'mic'      { return [string][char]0xE720 }   # 麦克风
+        'camera'   { return [string][char]0xE722 }   # 摄像头
+        'send'     { return [string][char]0xE724 }   # 发送（纸飞机）
+        'monitor'  { return [string][char]0xE7F4 }   # 显示器
+        'bell'     { return [string][char]0xE7E7 }   # 通知中心（消息铃铛）
     }
     return ''
 }
@@ -479,8 +543,21 @@ public static class WdNative {
     [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint mapType);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
 
-    public static bool IsFullscreenWindow(IntPtr hWnd, IntPtr exclude) {
-        if (hWnd == IntPtr.Zero || hWnd == exclude) return false;
+    // 前台进程名（小写）：用于区分截图工具的全屏遮罩与真正的游戏全屏
+    public static string GetForegroundProcessName() {
+        try {
+            IntPtr h = GetForegroundWindow();
+            if (h == IntPtr.Zero) return "";
+            uint pid;
+            GetWindowThreadProcessId(h, out pid);
+            if (pid == 0) return "";
+            using (var p = System.Diagnostics.Process.GetProcessById((int)pid)) {
+                return (p.ProcessName ?? "").ToLowerInvariant();
+            }
+        } catch { return ""; }
+    }
+
+    public static bool IsFullscreenWindow(IntPtr hWnd, IntPtr exclude) {        if (hWnd == IntPtr.Zero || hWnd == exclude) return false;
         RECT r;
         if (!GetWindowRect(hWnd, out r)) return false;
         IntPtr mon = MonitorFromWindow(hWnd, 2);
@@ -619,10 +696,12 @@ public static class WdNative {
         SendMessage(hWnd, 0x1501, new IntPtr(1), text == null ? "" : text);
     }
     // 深色标题栏 + Win11 圆角（设置窗口等系统边框窗口）
-    public static void SetDarkTitleBar(IntPtr hWnd) {
+    public static void SetDarkTitleBar(IntPtr hWnd) { SetDarkTitleBarEx(hWnd, 1); }
+    public static void SetDarkTitleBar(IntPtr hWnd, int dark) { SetDarkTitleBarEx(hWnd, dark); }
+    public static void SetDarkTitleBarEx(IntPtr hWnd, int dark) {
         if (hWnd == IntPtr.Zero) return;
         try {
-            int v = 1;
+            int v = dark == 0 ? 0 : 1;
             DwmSetWindowAttribute(hWnd, 20, ref v, 4);
             DwmSetWindowAttribute(hWnd, 19, ref v, 4);
             int corner = 2;

@@ -12,6 +12,8 @@ Add-Type -AssemblyName System.Windows.Forms
 . (Join-Path $script:WdRoot 'modules\wd-optimize.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-history.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-otp.ps1')
+. (Join-Path $script:WdRoot 'modules\wd-notify.ps1')
+. (Join-Path $script:WdRoot 'modules\wd-devstat.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-ai.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-media.ps1')
 . (Join-Path $script:WdRoot 'modules\wd-island.ps1')
@@ -164,5 +166,26 @@ Render-State 'otp' 480 258 'island_otp_empty.png'
 [void](Add-WdOtpItem -Code 'G7K2M9' -Source '邮箱')
 Render-State 'otp' 480 258 'island_otp.png'
 Clear-WdOtpItems
+
+# 消息面板（空 / 有消息）
+Clear-WdNotifyItems
+Render-State 'notify' 480 258 'island_notify_empty.png'
+[void](Add-WdNotifyItem -Title '服务器告警' -Text 'CPU 超过 90%，请留意' -Source '监控')
+[void](Add-WdNotifyItem -Title '手机推送' -Text '外卖已送达小区门口' -Source '手机')
+Render-State 'notify' 480 258 'island_notify.png'
+Clear-WdNotifyItems
+
+# 收起态：设备状态图标条 + 铃铛 + 时间到秒
+$script:WdCfg.island.showSeconds = $true
+$script:IslTime = '22:31:05'
+$script:WdDevStat.Mic = $true
+$script:WdDevStat.Rec = $true
+if (-not $script:IslSnap) { $script:IslSnap = @{ CpuPct = 17; MemPct = 80; NetUp = 150000.0; NetDown = 30000.0 } }
+$script:IslCompactAlt = $false
+Render-State 'compact' 500 44 'island_compact_dev.png'
+$script:WdDevStat.Mic = $false
+$script:WdDevStat.Rec = $false
+$script:WdCfg.island.showSeconds = $false
+$script:IslTime = '22:31'
 
 Write-Host ("RENDER_OK -> " + $outDir)

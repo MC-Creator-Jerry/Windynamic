@@ -35,6 +35,11 @@ $script:IslLastClipCheck = $null
 $script:IslLastTopCheck = [DateTime]::MinValue
 $script:IslDimDirty = $false
 $script:IslAiSuggest = @('查一下电脑状态', '打开记事本', '写一段元旦祝福')
+$script:IslShotMode = $false          # 前台是截图工具（快速收起，不显示「游戏」标签）
+$script:IslMediaCol = [System.Drawing.Color]::Empty   # 呼吸点颜色（媒体封面主色，缓动过渡）
+$script:IslDevSig = ''
+$script:IslNotifySig = ''
+$script:IslLastThemeCheck = [DateTime]::MinValue
 
 # ---------- layout constants (logical px) ----------
 $script:IslWCompact = 306.0
@@ -154,13 +159,37 @@ function Get-WdIdleState {
     return 'compact'
 }
 
+# 收起态设备状态图标条：麦克风 / 摄像头 / 录屏 / 上传 / 多屏 / 音频波形
+function Get-WdDevIconList {
+    $list = New-Object System.Collections.ArrayList
+    try {
+        if ($script:WdDevStat.Mic) { [void]$list.Add(@{ Glyph = 'mic';     Color = '#F59E0B' }) }   # 橙
+        if ($script:WdDevStat.Cam) { [void]$list.Add(@{ Glyph = 'camera';  Color = '#22C55E' }) }   # 绿
+        if ($script:WdDevStat.Rec) { [void]$list.Add(@{ Glyph = 'record';  Color = '#EF4444' }) }   # 红
+        if ($script:IslSnap -and [double]$script:IslSnap.NetUp -ge 102400) { [void]$list.Add(@{ Glyph = 'send'; Color = '#38BDF8' }) }   # 上传 >100 KB/s 蓝
+        try { if ([System.Windows.Forms.Screen]::AllScreens.Count -gt 1) { [void]$list.Add(@{ Glyph = 'monitor'; Color = '#EAB308' }) } } catch { }   # 黄
+        if ($script:WdMedia -and [bool]$script:WdMedia.Playing) { [void]$list.Add(@{ Glyph = 'wave'; Color = '#818CF8' }) }   # 紫
+    } catch { }
+    return ,$list
+}
+
+function Get-WdCompactExtraWidth {
+    $x = 0
+    try { if ([bool]$script:WdCfg.island.showSeconds) { $x += 36 } } catch { }
+    $x += 17 * (Get-WdDevIconList).Count
+    try { if ((Get-WdNotifyUnread) -gt 0) { $x += 26 } } catch { }
+    return $x
+}
+
 function Update-WdIslandTarget {
     $st = $script:IslState
     switch ($st) {
         'compact' {
             if ($script:IslGameMode) { $script:IslTarget = @{ W = 136.0; H = 26.0 }; break }
-            $w = if (Test-WdMediaActive) { $script:IslWMedia } else { $script:IslWCompact }
-            $script:IslTarget = @{ W = $w; H = 44.0 }
+            $extra = 0
+            try { $extra = Get-WdCompactExtraWidth } catch { }
+            if (Test-WdMediaActive) { $script:IslTarget = @{ W = ($script:IslWMedia + $extra); H = 44.0 } }
+            else { $script:IslTarget = @{ W = ($script:IslWCompact + $extra); H = 44.0 } }
         }
         'focus' { $script:IslTarget = @{ W = $script:IslWFocus; H = 44.0 } }
         'toast' { $script:IslTarget = @{ W = $script:IslToastW; H = 44.0 } }
@@ -317,7 +346,7 @@ function Draw-WdIslandGamePill {
     $bt.Dispose(); $f.Dispose()
     $f2 = New-WdFont 9
     $b2 = New-Object System.Drawing.SolidBrush($th.Accent)
-    Draw-WdText $G '游戏' $f2 $b2 ($W - 44) 0 34 $H 'Far' 'Center'
+    if (-not $script:IslShotMode) { Draw-WdText $G '游戏' $f2 $b2 ($W - 44) 0 34 $H 'Far' 'Center' }
     $b2.Dispose(); $f2.Dispose()
 }
 
@@ -326,16 +355,58 @@ function Draw-WdIslandCompact {
     if (Test-WdMediaActive) { Draw-WdIslandMediaCompact $G $W $H; return }
     if ($script:IslGameMode) { Draw-WdIslandGamePill $G $W $H; return }
     $th = $script:WdTheme
+    # 呼吸点：媒体播放时取封面主色（IslMediaCol 已在 tick 里缓动），否则用主题强调色
+    $dotCol = $th.Accent
+    if ($script:IslMediaCol -and $script:IslMediaCol -ne [System.Drawing.Color]::Empty) { $dotCol = $script:IslMediaCol }
     $hb = New-Object System.Drawing.SolidBrush($th.AccentDim)
     $G.FillEllipse($hb, 13, ($H / 2.0 - 9), 18, 18); $hb.Dispose()
-    $db = New-Object System.Drawing.SolidBrush($th.Accent)
+    $db = New-Object System.Drawing.SolidBrush($dotCol)
     $G.FillEllipse($db, 18, ($H / 2.0 - 4), 8, 8); $db.Dispose()
 
+    # 时间（可选显示到秒）
+    $showSec = $false
+    try { $showSec = [bool]$script:WdCfg.island.showSeconds } catch { }
+    $tw = if ($showSec) { 104.0 } else { 70.0 }
     $ft = New-WdFont 15.5 'Bold'
     $bt = New-Object System.Drawing.SolidBrush($th.Text)
-    Draw-WdText $G $script:IslTime $ft $bt 36 0 70 $H 'Near' 'Center'
+    Draw-WdText $G $script:IslTime $ft $bt 36 0 $tw $H 'Near' 'Center'
     $bt.Dispose(); $ft.Dispose()
 
+    # 设备状态图标条：时间与电脑状态之间
+    $ix = 36 + $tw + 6
+    foreach ($ic in (Get-WdDevIconList)) {
+        $gname = [string]$ic.Glyph
+        if ($gname -eq 'record') {
+            # 录制：红圈 + 红点
+            $p1 = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(235, 239, 68, 68), 2)
+            $G.DrawEllipse($p1, $ix, ($H / 2.0 - 7), 14, 14); $p1.Dispose()
+            $f1 = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(239, 68, 68))
+            $G.FillEllipse($f1, ($ix + 4.5), ($H / 2.0 - 2.5), 5, 5); $f1.Dispose()
+        } elseif ($gname -eq 'wave') {
+            # 音频波形：5 根柱子高度随时间跳动
+            $base = $H / 2.0
+            $tms = [DateTime]::Now.TimeOfDay.TotalMilliseconds / 130.0
+            for ($bi = 0; $bi -lt 5; $bi++) {
+                $hh = 5.0 + 9.0 * [Math]::Abs([Math]::Sin($tms + $bi * 1.1))
+                $bb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(129, 129, 240))
+                $G.FillRectangle($bb, ($ix + $bi * 3.2), ($base - $hh / 2.0), 2.0, $hh)
+                $bb.Dispose()
+            }
+        } else {
+            $fi = New-WdIconFont 10.5
+            try { $col = [System.Drawing.ColorTranslator]::FromHtml([string]$ic.Color) } catch { $col = $th.Sub }
+            $bc = New-Object System.Drawing.SolidBrush($col)
+            Draw-WdText $G (Get-WdGlyph $gname) $fi $bc $ix 0 17 $H 'Center' 'Center'
+            $bc.Dispose(); $fi.Dispose()
+        }
+        $ix += 17
+    }
+
+    # 右侧：电脑状态（可选消息铃铛）
+    $unread = 0
+    try { $unread = Get-WdNotifyUnread } catch { }
+    $bellW = 0.0
+    if ($unread -gt 0) { $bellW = 26.0 }
     $fs = New-WdFont 10.8
     $bs = New-Object System.Drawing.SolidBrush($th.Sub)
     $st = ''
@@ -346,8 +417,25 @@ function Draw-WdIslandCompact {
             $st = ('CPU {0}% · 内存 {1}%' -f $script:IslSnap.CpuPct, $script:IslSnap.MemPct)
         }
     }
-    Draw-WdText $G $st $fs $bs 108 0 ($W - 122) $H 'Far' 'Center'
+    Draw-WdText $G $st $fs $bs ($ix + 2) 0 ($W - $ix - 12 - $bellW) $H 'Far' 'Center'
     $bs.Dispose(); $fs.Dispose()
+
+    if ($unread -gt 0) {
+        $bx = $W - 36.0
+        $fi = New-WdIconFont 11
+        $bc = New-Object System.Drawing.SolidBrush($(if ($script:IslHover -eq 'notify_bell') { $th.Text } else { $th.Sub }))
+        Draw-WdText $G (Get-WdGlyph 'bell') $fi $bc $bx 0 26 $H 'Center' 'Center'
+        $bc.Dispose(); $fi.Dispose()
+        $bd = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(239, 68, 68))
+        $G.FillEllipse($bd, ($bx + 15), 7, 9, 9); $bd.Dispose()
+        $fn = New-WdFont 8 'Bold'
+        $bn = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+        $nTxt = [string]$unread
+        if ($unread -gt 9) { $nTxt = '9+' }
+        Draw-WdText $G $nTxt $fn $bn ($bx + 13) 5 13 12 'Center' 'Center'
+        $bn.Dispose(); $fn.Dispose()
+        $script:IslButtons += @{ Id = 'notify_bell'; X = ($W - 38); Y = 0; W = 30; H = 44 }
+    }
 }
 
 function Draw-WdIslandFocus {
@@ -478,9 +566,12 @@ function Draw-WdIslandPanel {
     $by = $y + 12.0
 
     $focusLabel = if ($script:WdFocus.Active) { '结束专注' } else { '专注' }
+    $unread = 0
+    try { $unread = Get-WdNotifyUnread } catch { }
+    $notifyLabel = if ($unread -gt 0) { ('消息 ' + $unread) } else { '消息' }
     $labels = @(
         @('ai', 'AI 助手'), @('opt', '一键优化'), @('focus', $focusLabel),
-        @('otp', '验证码'), @('settings', '设置'), @('update', '更新'), @('collapse', '收起')
+        @('notify', $notifyLabel), @('otp', '验证码'), @('settings', '设置'), @('update', '更新'), @('collapse', '收起')
     )
     $n = $labels.Count
     $gap = 6.0; $x0 = 20.0
@@ -656,6 +747,7 @@ function Draw-WdIsland {
         'panel'   { Draw-WdIslandPanel $G $W $H }
         'ai'      { Draw-WdIslandAi $G $W $H }
         'otp'     { Draw-WdIslandOtp $G $W $H }
+        'notify'  { Draw-WdIslandNotify $G $W $H }
     }
 }
 
@@ -765,6 +857,31 @@ function Invoke-WdUpdateAction {
     } catch { Show-WdToast ('更新失败：' + $_.Exception.Message) }
 }
 
+function Invoke-WdThemeRefresh {
+    # 深浅模式切换后：刷新灵动岛 / 小组件 / AI 底部窗口的背景色与内容
+    try {
+        if ($script:IslForm -and -not $script:IslForm.IsDisposed) {
+            $script:IslForm.BackColor = $script:WdTheme.BgBottom
+            $script:IslLastGeoKey = ''
+            Apply-WdIslandGeometry
+            $script:IslForm.Invalidate()
+        }
+    } catch { }
+    try {
+        if ($script:WdgForm -and -not $script:WdgForm.IsDisposed) {
+            $script:WdgForm.BackColor = $script:WdTheme.BgBottom
+            $script:WdgForm.Invalidate()
+        }
+    } catch { }
+    try {
+        if ($script:DockForm -and -not $script:DockForm.IsDisposed) {
+            $script:DockForm.BackColor = $script:WdTheme.BgBottom
+            if ($script:DockInput) { $script:DockInput.BackColor = $script:WdTheme.Card; $script:DockInput.ForeColor = $script:WdTheme.Text }
+            $script:DockForm.Invalidate()
+        }
+    } catch { }
+}
+
 function Start-WdDeferredSettings {
     # 先让灵动岛收起动画播完（约 7 帧 / 230ms），再构建设置窗口；
     # 设置窗口控件多、构建慢，若与动画同帧执行会把 UI 线程堵住，动画冻在半路。
@@ -787,6 +904,7 @@ function Invoke-WdIslandClick {
     $st = $script:IslState
     if ($st -eq 'compact') {
         if ($hit -eq 'media_toggle') { Send-WdMediaCommand 'toggle'; return }
+        if ($hit -eq 'notify_bell') { Set-WdIslandState 'notify'; return }
         Set-WdIslandState 'panel'; return
     }
     if ($st -eq 'focus') { Set-WdIslandState 'panel'; return }
@@ -821,6 +939,18 @@ function Invoke-WdIslandClick {
         }
         return
     }
+    if ($st -eq 'notify') {
+        switch ($hit) {
+            'back'         { Set-WdIslandState 'panel' }
+            'notify_clear' { Clear-WdNotifyItems }
+        }
+        if ($hit -like 'notify_row:*') {
+            $idx = -1
+            try { $idx = [int]$hit.Substring(11) } catch { }
+            if ($idx -ge 0) { Copy-WdNotifyItem $idx }
+        }
+        return
+    }
     if ($st -eq 'panel') {
         switch ($hit) {
             'ai'           { Enter-WdAiMode }
@@ -829,6 +959,7 @@ function Invoke-WdIslandClick {
             'settings'     { Set-WdIslandState (Get-WdIdleState); Start-WdDeferredSettings }
             'update'       { Invoke-WdUpdateAction }
             'otp'          { Set-WdIslandState 'otp' }
+            'notify'       { Set-WdIslandState 'notify' }
             'collapse'     { Set-WdIslandState (Get-WdIdleState) }
             'media_prev'   { Send-WdMediaCommand 'previous' }
             'media_toggle' { Send-WdMediaCommand 'toggle' }
@@ -912,6 +1043,85 @@ function Get-WdOtpSig {
     try { return ((Get-WdOtpLatest) + '|' + (Get-WdOtpItems).Count) } catch { return '' }
 }
 
+function Draw-WdIslandNotify {
+    param($G, [single]$W, [single]$H)
+    $th = $script:WdTheme
+
+    # 顶部强调线
+    $gp = New-WdRoundRectPath (($W - 72.0) / 2.0) 0 72.0 3.0 1.5
+    $gb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(200, $th.Accent.R, $th.Accent.G, $th.Accent.B))
+    $G.FillPath($gb, $gp); $gb.Dispose(); $gp.Dispose()
+
+    Draw-WdPillButton $G 14 10 54 28 '返回' 'back' ($script:IslHover -eq 'back')
+
+    $ft = New-WdFont 14 'Bold'
+    $bt = New-Object System.Drawing.SolidBrush($th.Text)
+    Draw-WdText $G '消息' $ft $bt 78 11 110 26 'Near' 'Center'
+    $bt.Dispose(); $ft.Dispose()
+
+    $items = @()
+    try { $items = Get-WdNotifyItems } catch { }
+    $cnt = $items.Count
+    $unread = 0
+    try { $unread = Get-WdNotifyUnread } catch { }
+    $fs = New-WdFont 10.5
+    $ps = New-Object System.Drawing.SolidBrush($th.Sub)
+    $status = if ($cnt -gt 0) { ('共 ' + $cnt + ' 条 · 未读 ' + $unread) } else { '暂无消息' }
+    Draw-WdText $G $status $fs $ps ($W - 170) 11 156 26 'Far' 'Center'
+    $ps.Dispose(); $fs.Dispose()
+
+    $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(120, $th.Border.R, $th.Border.G, $th.Border.B), 1)
+    $G.DrawLine($pen, 22, 44, $W - 22, 44)
+    $pen.Dispose()
+
+    if ($cnt -eq 0) {
+        $fh = New-WdFont 11.5
+        $bh = New-Object System.Drawing.SolidBrush($th.Sub)
+        Draw-WdText $G '任何程序 / 手机都能给灵动岛推消息：本机 HTTP 接口，GET 或 POST 均可，仅本机可访问。' $fh $bh 26 62 ($W - 52) 40 'Near' 'Near'
+        $port = 27132
+        try { $port = [int]$script:WdCfg.notify.port } catch { }
+        Draw-WdText $G ('推送示例：http://127.0.0.1:' + $port + '/?title=标题&text=内容  ｜  POST {"title":"xx","text":"yy"}') $fh $bh 26 106 ($W - 52) 22 'Near' 'Near'
+        $bh.Dispose(); $fh.Dispose()
+    } else {
+        $y = 52.0
+        $rowH = 40.0; $gap = 6.0
+        $rows = [Math]::Floor(($H - $y - 44.0) / ($rowH + $gap))
+        $shown = [Math]::Min($cnt, [Math]::Max(1, [int]$rows))
+        for ($i = 0; $i -lt $shown; $i++) {
+            $it = $items[$i]
+            $hover = ($script:IslHover -eq ('notify_row:' + $i))
+            Draw-WdCard $G 20 $y ($W - 40.0) $rowH 12.0 $th.Card $th.Border $(if ($hover) { 200 } else { 110 })
+            # 未读红点
+            if (-not [bool]$it.Read) {
+                $rd = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(239, 68, 68))
+                $G.FillEllipse($rd, 30, ($y + $rowH / 2.0 - 4), 8, 8); $rd.Dispose()
+            }
+            $fl = New-WdFont 11 'Bold'
+            $bl = New-Object System.Drawing.SolidBrush($th.Text)
+            $tShow = [string]$it.Title
+            if ($tShow.Length -gt 22) { $tShow = $tShow.Substring(0, 22) + '…' }
+            Draw-WdText $G $tShow $fl $bl 46 ($y + 3) 250 20 'Near' 'Center'
+            $bl.Dispose(); $fl.Dispose()
+            $fs2 = New-WdFont 9.5
+            $bs2 = New-Object System.Drawing.SolidBrush($th.Sub)
+            $meta = [string]$it.Source
+            if ($meta) { $meta = $meta + ' · ' }
+            $meta += $it.Time.ToString('HH:mm:ss')
+            Draw-WdText $G $meta $fs2 $bs2 46 ($y + 21) 160 16 'Near' 'Center'
+            Draw-WdText $G '复制' $fs2 $bs2 ($W - 96) $y 76 $rowH 'Far' 'Center'
+            $bs2.Dispose(); $fs2.Dispose()
+            $script:IslButtons += @{ Id = ('notify_row:' + $i); X = 20; Y = $y; W = ($W - 40.0); H = $rowH }
+            $y += $rowH + $gap
+        }
+        $clearY = $H - 40.0
+        Draw-WdPillButton $G 20 $clearY 64 28 '清空' 'notify_clear' ($script:IslHover -eq 'notify_clear')
+        $fh2 = New-WdFont 10
+        $bh2 = New-Object System.Drawing.SolidBrush($th.Sub)
+        Draw-WdText $G ('最新一条：' + [string]$items[0].Title) $fh2 $bh2 96 $clearY ($W - 116) 28 'Near' 'Center'
+        $bh2.Dispose(); $fh2.Dispose()
+    }
+}
+
 function Get-WdIslandVisualSig {
     $s = $script:IslSnap
     $snapSig = ''
@@ -924,7 +1134,15 @@ function Get-WdIslandVisualSig {
     $foc = ('{0}|{1}' -f [int]$script:WdFocus.Active, $script:WdFocus.Text)
     $ai = ('{0}|{1}|{2}|{3}|{4}|{5}' -f [int]$script:AiBusy, $script:AiRound, $script:AiQuestion, $script:AiAnswer, $script:AiFlash.Text, (Get-WdAiStatusText))
     $otpSig = Get-WdOtpSig
-    return ('{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}' -f $script:IslState, [int]($script:IslCur.W * 4), [int]($script:IslCur.H * 4), $script:IslTime, $script:IslHover, [int]$script:IslCompactAlt, $snapSig, $mediaSig, $foc, $ai, $script:IslToast, [int]$script:IslGameMode, $otpSig)
+    $devSig = ''
+    try { $devSig = ('{0}|{1}|{2}|{3}' -f [int]$script:WdDevStat.Mic, [int]$script:WdDevStat.Cam, [int]$script:WdDevStat.Rec, [int]$script:IslSnap.NetUp) } catch { }
+    $ntfSig = ''
+    try { $ntfSig = ('{0}|{1}' -f (Get-WdNotifyUnread), (Get-WdNotifyItems).Count) } catch { }
+    $colSig = ''
+    try { if ($script:IslMediaCol -and $script:IslMediaCol -ne [System.Drawing.Color]::Empty) { $colSig = [string]$script:IslMediaCol.ToArgb() } } catch { }
+    $showSec = $false
+    try { $showSec = [bool]$script:WdCfg.island.showSeconds } catch { }
+    return ('{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14}|{15}|{16}|{17}' -f $script:IslState, [int]($script:IslCur.W * 4), [int]($script:IslCur.H * 4), $script:IslTime, $script:IslHover, [int]$script:IslCompactAlt, $snapSig, $mediaSig, $foc, $ai, $script:IslToast, [int]$script:IslGameMode, $otpSig, $devSig, $ntfSig, $colSig, [int]$script:IslShotMode, ([int]$showSec -bor ([int]$script:WdThemeIsLight -shl 1)))
 }
 
 function Update-WdFullscreenMode {
@@ -938,6 +1156,7 @@ function Update-WdFullscreenMode {
         if (-not [bool]$script:WdCfg.island.autoHideFullscreen) {
             if (-not $script:IslGameMode) { return $false }
             $script:IslGameMode = $false
+            $script:IslShotMode = $false
             try { if (Get-Command Set-WdWidgetsGameHidden -ErrorAction SilentlyContinue) { Set-WdWidgetsGameHidden $false } } catch { }
             if ($f) { try { Update-WdIslandTarget } catch { } }
             return $true
@@ -950,8 +1169,19 @@ function Update-WdFullscreenMode {
                 $fs = [WdNative]::IsFullscreenForeground($own, [uint32]$PID)
             }
         } catch { }
-        if ($fs -eq $script:IslGameMode) { return $false }
+        # 截图工具的全屏遮罩（Win+Shift+S 等）不算游戏：快速收起让开屏幕，但不显示「游戏」标签
+        $shot = $false
+        if ($fs) {
+            try {
+                if ((Initialize-WdNative) -and ('WdNative' -as [type])) {
+                    $pn = [WdNative]::GetForegroundProcessName()
+                    if ($pn -match '^(screenclipe|snippingtool|snipaste|sharex|greenshot|lightshot|lightscreen|gyazo|gyazowin|picpick|hprsnap|fscapture|flameshot|ksnip|snagit)$') { $shot = $true }
+                }
+            } catch { }
+        }
+        if ($fs -eq $script:IslGameMode -and $shot -eq $script:IslShotMode) { return $false }
         $script:IslGameMode = $fs
+        $script:IslShotMode = $shot
         if ($fs) {
             if ($f) {
                 try {
@@ -979,9 +1209,14 @@ function Update-WdIsland {
         $now = Get-Date
         $redraw = $false
 
-        if (($now - $script:IslLastRefresh).TotalMilliseconds -ge 900) {
+        $refMs = 900
+        try { if ([bool]$script:WdCfg.island.showSeconds) { $refMs = 500 } } catch { }
+        if (($now - $script:IslLastRefresh).TotalMilliseconds -ge $refMs) {
             $script:IslLastRefresh = $now
-            $script:IslTime = $now.ToString('HH:mm')
+            try {
+                if ([bool]$script:WdCfg.island.showSeconds) { $script:IslTime = $now.ToString('HH:mm:ss') }
+                else { $script:IslTime = $now.ToString('HH:mm') }
+            } catch { $script:IslTime = $now.ToString('HH:mm') }
             $script:IslSnap = Get-WdSystemSnapshot
             $redraw = $true
         }
@@ -1001,6 +1236,64 @@ function Update-WdIsland {
                 }
             }
             $redraw = $true
+        }
+
+        # 消息通知：接收任何来源推送；收起态未读数变化 → 铃铛与宽度重排
+        if (Update-WdNotify) {
+            $redraw = $true
+            if (-not $script:IslGameMode -and [bool]$script:WdCfg.notify.showToast) {
+                $nItems = @()
+                try { $nItems = Get-WdNotifyItems } catch { }
+                if ($nItems.Count -gt 0) { Show-WdToast ('新消息：' + [string]$nItems[0].Title) 3200 }
+            }
+            if ($script:IslState -eq 'compact') {
+                $oldTN = $script:IslTarget
+                Update-WdIslandTarget
+                if ($script:IslTarget.W -ne $oldTN.W -or $script:IslTarget.H -ne $oldTN.H) {
+                    if ($script:IslTimer) { try { $script:IslTimer.Interval = 33 } catch { } }
+                }
+            }
+        }
+
+        # 设备状态（麦克风 / 摄像头 / 录屏 / 上传 / 多屏）变化 → 图标条与宽度
+        $devSig2 = ''
+        try { $devSig2 = ('{0}|{1}|{2}|{3}' -f [int]$script:WdDevStat.Mic, [int]$script:WdDevStat.Cam, [int]$script:WdDevStat.Rec, [int]$script:IslSnap.NetUp) } catch { }
+        if ($devSig2 -ne $script:IslDevSig) {
+            $script:IslDevSig = $devSig2
+            $redraw = $true
+            if ($script:IslState -eq 'compact') {
+                $oldTD = $script:IslTarget
+                Update-WdIslandTarget
+                if ($script:IslTarget.W -ne $oldTD.W -or $script:IslTarget.H -ne $oldTD.H) {
+                    if ($script:IslTimer) { try { $script:IslTimer.Interval = 33 } catch { } }
+                }
+            }
+        }
+
+        # 呼吸点颜色：媒体播放时缓动到封面主色，停止后缓动回主题色
+        $colTgt = $script:WdTheme.Accent
+        try {
+            if ($script:WdMedia -and [bool]$script:WdMedia.Playing -and [string]$script:WdMedia.DominantColor) {
+                $colTgt = [System.Drawing.ColorTranslator]::FromHtml([string]$script:WdMedia.DominantColor)
+            }
+        } catch { $colTgt = $script:WdTheme.Accent }
+        $curCol = $script:IslMediaCol
+        if ($curCol -eq [System.Drawing.Color]::Empty) { $curCol = $script:WdTheme.Accent }
+        if ($colTgt.ToArgb() -ne $curCol.ToArgb()) {
+            $nr = [int][Math]::Round($curCol.R + ($colTgt.R - $curCol.R) * 0.22)
+            $ng = [int][Math]::Round($curCol.G + ($colTgt.G - $curCol.G) * 0.22)
+            $nb = [int][Math]::Round($curCol.B + ($colTgt.B - $curCol.B) * 0.22)
+            if ([Math]::Abs($colTgt.R - $nr) -le 2 -and [Math]::Abs($colTgt.G - $ng) -le 2 -and [Math]::Abs($colTgt.B - $nb) -le 2) { $nr = $colTgt.R; $ng = $colTgt.G; $nb = $colTgt.B }
+            $script:IslMediaCol = [System.Drawing.Color]::FromArgb(255, $nr, $ng, $nb)
+            $redraw = $true
+        }
+
+        # 深浅模式自动切换：appearance.mode = auto 时每 30 秒检查一次时段
+        $appMode = 'dark'
+        try { $appMode = [string]$script:WdCfg.appearance.mode } catch { }
+        if ($appMode -eq 'auto' -and (($now - $script:IslLastThemeCheck).TotalSeconds -ge 30)) {
+            $script:IslLastThemeCheck = $now
+            if (Update-WdThemeMode) { Invoke-WdThemeRefresh; $redraw = $true }
         }
 
         # 收起态网速轮播（4 秒一换）
@@ -1141,14 +1434,16 @@ function Update-WdIsland {
             if (Test-WdAutoMemDue $script:IslSnap) { Invoke-WdAutoMem }
         }
 
-        # 尺寸动画（缓动收敛快：约 7 帧到位）
+        # 尺寸动画（缓动收敛快：约 7 帧到位；游戏 / 截图收起用更快的速率）
         $c = $script:IslCur; $t = $script:IslTarget
         $animating = $false
         $geoApplied = $false
         if ([Math]::Abs($t.W - $c.W) -gt 0.4 -or [Math]::Abs($t.H - $c.H) -gt 0.4) {
             $animating = $true
-            $c.W += ($t.W - $c.W) * 0.48
-            $c.H += ($t.H - $c.H) * 0.48
+            $fac = 0.48
+            if ($script:IslGameMode -or $script:IslShotMode) { $fac = 0.74 }
+            $c.W += ($t.W - $c.W) * $fac
+            $c.H += ($t.H - $c.H) * $fac
             if ([Math]::Abs($t.W - $c.W) -lt 0.8) { $c.W = $t.W }
             if ([Math]::Abs($t.H - $c.H) -lt 0.8) { $c.H = $t.H }
             Apply-WdIslandGeometry
@@ -1156,9 +1451,12 @@ function Update-WdIsland {
             $redraw = $true
         }
 
-        # 自适应计时器：动画 33ms；展开态 100ms；收起态 500ms（降 CPU / 省电）
+        # 自适应计时器：动画 33ms（游戏/截图 12ms）；展开态 100ms；收起态 500ms（降 CPU / 省电）
         $want = 500
-        if ($animating) { $want = 33 }
+        if ($animating) {
+            $want = 33
+            if ($script:IslGameMode -or $script:IslShotMode) { $want = 12 }
+        }
         elseif ($script:IslState -eq 'panel' -or $script:IslState -eq 'ai' -or $script:IslState -eq 'toast') { $want = 100 }
         if ($script:IslTimer -and $script:IslTimer.Interval -ne $want) {
             try { $script:IslTimer.Interval = $want } catch { }
@@ -1262,6 +1560,11 @@ function Start-WdIsland {
     $script:IslState = 'compact'
     $script:IslHiddenFs = $false
     $script:IslGameMode = $false
+    $script:IslShotMode = $false
+    $script:IslMediaCol = [System.Drawing.Color]::Empty
+    $script:IslDevSig = ''
+    $script:IslNotifySig = ''
+    $script:IslLastThemeCheck = [DateTime]::MinValue
     $script:IslDimTarget = 255
     $script:IslLayered = $false
     $script:IslDimDirty = $false
@@ -1306,6 +1609,8 @@ function Stop-WdIsland {
     $script:IslForm = $null
     $script:IslHiddenFs = $false
     $script:IslGameMode = $false
+    $script:IslShotMode = $false
+    $script:IslMediaCol = [System.Drawing.Color]::Empty
     $script:IslDimTarget = 255
     $script:IslLayered = $false
     $script:IslDimDirty = $false

@@ -39,7 +39,27 @@ function Pin-WdWidgetToDesktop {
 }
 
 function Get-WdWidgetsLogicalSize {
-    return @{ W = 290.0; H = 200.0 }
+    # 高度随显示内容变化：时钟头部 + 指标行 + 底部网速/电池
+    $c = $script:WdCfg.widgets
+    $showClock = $true; $showCpu = $true; $showMem = $true; $showDisk = $true; $showNet = $true; $showBattery = $true
+    try { $showClock = [bool]$c.showClock } catch { }
+    try { $showCpu = [bool]$c.showCpu } catch { }
+    try { $showMem = [bool]$c.showMem } catch { }
+    try { $showDisk = [bool]$c.showDisk } catch { }
+    try { $showNet = [bool]$c.showNet } catch { }
+    try { $showBattery = [bool]$c.showBattery } catch { }
+    $h = 12.0
+    if ($showClock) { $h += 74.0 }
+    else { $h += 6.0 }
+    $rows = 0
+    if ($showCpu) { $rows++ }
+    if ($showMem) { $rows++ }
+    if ($showDisk) { $rows++ }
+    $h += $rows * 23.0
+    if ($showNet -or $showBattery) { $h += 28.0 }
+    $h += 4.0
+    if ($h -lt 72.0) { $h = 72.0 }
+    return @{ W = 290.0; H = $h }
 }
 
 function Get-WdWidgetsBounds {
@@ -79,6 +99,15 @@ function Draw-WdWidgets {
     $G.DrawPath($pen, $path); $pen.Dispose()
     $path.Dispose()
 
+    $c = $script:WdCfg.widgets
+    $showClock = $true; $showCpu = $true; $showMem = $true; $showDisk = $true; $showNet = $true; $showBattery = $true
+    try { $showClock = [bool]$c.showClock } catch { }
+    try { $showCpu = [bool]$c.showCpu } catch { }
+    try { $showMem = [bool]$c.showMem } catch { }
+    try { $showDisk = [bool]$c.showDisk } catch { }
+    try { $showNet = [bool]$c.showNet } catch { }
+    try { $showBattery = [bool]$c.showBattery } catch { }
+
     # 顶部左侧强调条 + 状态点
     $gp = New-WdRoundRectPath 22 0 44.0 3.0 1.5
     $gb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(210, $th.Accent.R, $th.Accent.G, $th.Accent.B))
@@ -88,32 +117,34 @@ function Draw-WdWidgets {
     $dot = New-Object System.Drawing.SolidBrush($th.Accent)
     $G.FillEllipse($dot, $W - 29.5, 22.5, 7, 7); $dot.Dispose()
 
-    $now = Get-Date
-    $ftime = New-WdFont 38 'Bold'
-    $bt = New-Object System.Drawing.SolidBrush($th.Text)
-    Draw-WdText $G $now.ToString('HH:mm') $ftime $bt 22 12 190 46 'Near' 'Center'
-    $bt.Dispose(); $ftime.Dispose()
+    $y = 14.0
+    if ($showClock) {
+        $now = Get-Date
+        $ftime = New-WdFont 38 'Bold'
+        $bt = New-Object System.Drawing.SolidBrush($th.Text)
+        Draw-WdText $G $now.ToString('HH:mm') $ftime $bt 22 12 190 46 'Near' 'Center'
+        $bt.Dispose(); $ftime.Dispose()
 
-    $fdate = New-WdFont 12
-    $bs = New-Object System.Drawing.SolidBrush($th.Sub)
-    $dateText = ('{0}月{1}日 周{2}' -f $now.Month, $now.Day, ('日一二三四五六'[[int]$now.DayOfWeek]))
-    Draw-WdText $G $dateText $fdate $bs 24 58 190 20 'Near' 'Center'
-    $bs.Dispose(); $fdate.Dispose()
+        $fdate = New-WdFont 12
+        $bs = New-Object System.Drawing.SolidBrush($th.Sub)
+        $dateText = ('{0}月{1}日 周{2}' -f $now.Month, $now.Day, ('日一二三四五六'[[int]$now.DayOfWeek]))
+        Draw-WdText $G $dateText $fdate $bs 24 58 190 20 'Near' 'Center'
+        $bs.Dispose(); $fdate.Dispose()
 
-    # 分隔线
-    $ln = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(90, $th.Border.R, $th.Border.G, $th.Border.B), 1)
-    $G.DrawLine($ln, 22, 84, $W - 22, 84)
-    $ln.Dispose()
+        # 分隔线
+        $ln = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(90, $th.Border.R, $th.Border.G, $th.Border.B), 1)
+        $G.DrawLine($ln, 22, 84, $W - 22, 84)
+        $ln.Dispose()
+        $y = 94.0
+    }
 
     if ($snap) {
         $fl = New-WdFont 11
         $fv = New-WdFont 11 'Bold'
-        $rows = @(
-            @{ Label = 'CPU';  Pct = [int]$snap.CpuPct;  A = $th.Accent;  B = $th.Accent2 },
-            @{ Label = '内存'; Pct = [int]$snap.MemPct;  A = $th.Accent2; B = $th.Accent },
-            @{ Label = '磁盘'; Pct = [int]$snap.DiskPct; A = $th.Good;    B = $th.Accent }
-        )
-        $y = 94.0
+        $rows = @()
+        if ($showCpu) { $rows += @{ Label = 'CPU';  Pct = [int]$snap.CpuPct;  A = $th.Accent;  B = $th.Accent2 } }
+        if ($showMem) { $rows += @{ Label = '内存'; Pct = [int]$snap.MemPct;  A = $th.Accent2; B = $th.Accent } }
+        if ($showDisk) { $rows += @{ Label = '磁盘'; Pct = [int]$snap.DiskPct; A = $th.Good;    B = $th.Accent } }
         foreach ($r in $rows) {
             $b1 = New-Object System.Drawing.SolidBrush($th.Sub)
             Draw-WdText $G $r.Label $fl $b1 22 $y 42 19 'Near' 'Center'
@@ -126,22 +157,24 @@ function Draw-WdWidgets {
         }
         $fl.Dispose(); $fv.Dispose()
 
-        # 底部：网速 + 电池徽标
-        $ff = New-WdFont 10.5
-        $bf = New-Object System.Drawing.SolidBrush($th.Sub)
-        $battW = 0.0
-        if ([int]$snap.BatteryPct -ge 0) { $battW = 82.0 }
-        Draw-WdText $G (Format-WdNetLine $snap) $ff $bf 22 172 ($W - 44 - $battW) 18 'Near' 'Center'
-        if ([int]$snap.BatteryPct -ge 0) {
-            $btxt = ('电池 {0}%' -f [int]$snap.BatteryPct)
-            if ($snap.BatteryCharging) { $btxt = ('充电 {0}%' -f [int]$snap.BatteryPct) }
-            $bx = $W - 22.0 - $battW + 8.0
-            Draw-WdCard $G $bx 169 ($battW - 8.0) 22.0 11.0 $th.Card $th.Border 110
-            $bb = New-Object System.Drawing.SolidBrush($th.Text)
-            Draw-WdText $G $btxt $ff $bb $bx 169 ($battW - 8.0) 22.0 'Center' 'Center'
-            $bb.Dispose()
+        # 底部：网速 + 电池徽标（可分别开关）
+        if ($showNet -or $showBattery) {
+            $ff = New-WdFont 10.5
+            $bf = New-Object System.Drawing.SolidBrush($th.Sub)
+            $battW = 0.0
+            if ($showBattery -and [int]$snap.BatteryPct -ge 0) { $battW = 82.0 }
+            if ($showNet) { Draw-WdText $G (Format-WdNetLine $snap) $ff $bf 22 $y ($W - 44 - $battW) 18 'Near' 'Center' }
+            if ($battW -gt 0.0) {
+                $btxt = ('电池 {0}%' -f [int]$snap.BatteryPct)
+                if ($snap.BatteryCharging) { $btxt = ('充电 {0}%' -f [int]$snap.BatteryPct) }
+                $bx = $W - 22.0 - $battW + 8.0
+                Draw-WdCard $G $bx ($y - 3) ($battW - 8.0) 22.0 11.0 $th.Card $th.Border 110
+                $bb = New-Object System.Drawing.SolidBrush($th.Text)
+                Draw-WdText $G $btxt $ff $bb $bx ($y - 3) ($battW - 8.0) 22.0 'Center' 'Center'
+                $bb.Dispose()
+            }
+            $bf.Dispose(); $ff.Dispose()
         }
-        $bf.Dispose(); $ff.Dispose()
     }
 }
 
@@ -163,12 +196,67 @@ function Update-WdWidgets {
             try {
                 $need = Get-WdWidgetsBounds
                 $cur = $f.Bounds
-                if ($cur.X -ne [int]$need.X -or $cur.Y -ne [int]$need.Y) {
-                    $f.SetBounds([int]$need.X, [int]$need.Y, $cur.Width, $cur.Height)
+                if ($cur.X -ne [int]$need.X -or $cur.Y -ne [int]$need.Y -or $cur.Width -ne [int]$need.W -or $cur.Height -ne [int]$need.H) {
+                    $f.SetBounds([int]$need.X, [int]$need.Y, [int]$need.W, [int]$need.H)
+                    if ((Initialize-WdNative) -and ('WdNative' -as [type])) {
+                        [WdNative]::SetRoundRegion($f.Handle, [int]$need.W, [int]$need.H, [int][Math]::Round(24 * $script:WdScale))
+                    }
                 }
             } catch { }
         }
     } catch { Write-WdLog ("widget tick: " + $_.Exception.Message) }
+}
+
+function Build-WdWidgetsContextMenu {
+    # 右键菜单：调整是否显示 / 显示的内容（立即生效并写盘）
+    $m = New-Object System.Windows.Forms.ContextMenuStrip
+    $m.ShowImageMargin = $false
+    $keys = @(
+        @('showClock', '时钟与日期'),
+        @('showCpu', 'CPU 占用'),
+        @('showMem', '内存占用'),
+        @('showDisk', '磁盘占用'),
+        @('showNet', '实时网速'),
+        @('showBattery', '电池 / 充电')
+    )
+    foreach ($kv in $keys) {
+        $it = $m.Items.Add([string]$kv[1])
+        $it.CheckOnClick = $true
+        try { $it.Checked = [bool]$script:WdCfg.widgets[$kv[0]] } catch { }
+        $it.Tag = [string]$kv[0]
+        $it.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9.0)
+        $it.Add_Click({
+            param($s3, $e3)
+            try {
+                $k = [string]$s3.Tag
+                $script:WdCfg.widgets.$k = [bool]$s3.Checked
+                try { Save-WdConfig $script:WdCfg } catch { }
+                $f2 = $script:WdgForm
+                if ($f2 -and -not $f2.IsDisposed) {
+                    $b = Get-WdWidgetsBounds
+                    $f2.SetBounds($b.X, $b.Y, $b.W, $b.H)
+                    if ((Initialize-WdNative) -and ('WdNative' -as [type])) {
+                        [WdNative]::SetRoundRegion($f2.Handle, $b.W, $b.H, [int][Math]::Round(24 * $script:WdScale))
+                    }
+                    $f2.Invalidate()
+                }
+            } catch { }
+        })
+    }
+    [void]$m.Items.Add('-')
+    $it2 = $m.Items.Add('打开灵动岛面板')
+    $it2.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9.0)
+    $it2.Add_Click({ try { Show-WdIslandPanel } catch { } })
+    $it3 = $m.Items.Add('隐藏小组件')
+    $it3.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9.0)
+    $it3.Add_Click({
+        try {
+            $script:WdCfg.widgets.enabled = $false
+            try { Save-WdConfig $script:WdCfg } catch { }
+            Stop-WdWidgets
+        } catch { }
+    })
+    return $m
 }
 
 function Start-WdWidgets {
@@ -238,6 +326,15 @@ function Start-WdWidgets {
             }
             Pin-WdWidgetToDesktop
         } catch { Write-WdLog ("widget mouse: " + $_.Exception.Message) }
+    })
+    # 右键菜单：调整是否显示与显示的内容
+    $f.Add_MouseUp({
+        param($s2, $e)
+        try {
+            if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Right) { return }
+            $menu = Build-WdWidgetsContextMenu
+            $menu.Show($s2, $e.Location)
+        } catch { Write-WdLog ("widget menu: " + $_.Exception.Message) }
     })
 
     $script:WdgForm = $f
