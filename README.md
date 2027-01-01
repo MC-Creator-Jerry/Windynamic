@@ -2,7 +2,7 @@
 
 Windows 桌面小工具（PowerShell + WinForms 单进程，零第三方依赖）：灵动岛 + 桌面小组件 + 系统优化 + AI 助手（可操作电脑 + 看屏）+ 自动更新。
 
-首次发布：2026-12-31 ｜ 版本 `2027.0101.1053` ｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
+首次发布：2026-12-31 ｜ 版本 `2027.0101.1115` ｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
 
 > ⚠ **ARM64 版本说明**：`Windynamic-arm64.zip` 是面向 Windows on ARM 的实验性构建，**未在真实 ARM64 设备上完成实机测试**，使用后果需自行承担（详见下文「ARM64 版本」）。
 
@@ -121,7 +121,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Windynamic.ps1 -SmokeTest   
 - 无多屏定位 UI（灵动岛固定在主屏，小组件仅做越界拉回）。
 - ARM64 版本未实机测试。
 
-## 本次迭代（2027.0101.1053）：动画闪烁根治（色键分层窗口）
+## 本次迭代（2027.0101.1115）：小灵动岛模式 + Alt 遮挡单击 + 设置各页签首项为启用服务
+
+1. **小灵动岛模式**：设置 → 外观与行为 → 灵动岛模式选「小灵动岛」（`island.mode = 'mini'`）。空闲时只剩 120×32 的迷你胶囊（居中呼吸点，有未读消息时右上角小红点），**不显示时间、CPU/内存、设备图标与铃铛**；`Test-WdMediaActive` 为真（播放媒体）时自动展开成 330×44 音乐胶囊（歌名 + 播放/暂停），来消息照常弹 toast；点胶囊仍可展开完整面板，面板 / AI / 验证码 / 消息等非收起态尺寸不变。游戏 / 全屏时也保持迷你胶囊，不再显示时间。
+2. **被遮挡时按住 Alt 单击才使用**：新增 `island.altClickWhenCovered`（默认开，设置 → 外观与行为有勾选框）。开启后：胶囊被其他窗口压住 → 无论鼠标是否悬停都保持半透明（`fadeAlpha`），MouseMove 不再恢复不透明、也不高亮按钮，未按 Alt 的点击直接忽略；按住 Alt 单击 → `Activate-WdIslandFromCover` 立即恢复不透明并执行正常点击（打开面板 / 切歌等），鼠标离开后恢复半透明被动态。关闭时保持原来的「被压住且鼠标不在上面 → 半透明，鼠标移上去立刻恢复」。非收起态（面板 / AI / toast…）进入时立刻恢复不透明并清掉被动标记。
+3. **设置菜单每个页签第一个选项 = 启用该服务（默认打开）**：
+   - AI 助手 → 启用 AI 助手（新增 `ai.enabled`）
+   - 外观与行为 → 启用灵动岛（`island.enabled`，原「显示灵动岛」上移改名）
+   - 小组件 → 启用桌面小组件（`widgets.enabled`，从外观页移入）
+   - 快捷键 → 启用全局热键（`hotkeys.enabled`，从外观页移入）
+   - 验证码 → 启用验证码助手（原有，默认开）
+   - 系统优化 → 启用系统优化服务（新增 `optimize.enabled`）
+   - 关于与更新 → 启用自动更新（`update.enabled`，上移到页签顶部）
+   关闭 AI / 优化后：灵动岛按钮、热键、托盘入口、AI 底部窗口、流光与智能加速都会提示「已禁用」并停止执行（`Test-WdAiEnabled` / `Test-WdOptimizeEnabled`）。
+4. **验证**：lint 通过；`-SelfTest` 176/176（+14：默认服务开关、mini/alt 默认键、小灵动岛目标尺寸 / 媒体展开、AI/优化禁用门、禁用时优化不执行）；渲染 24 张（+2：`island_mini.png`、`island_mini_media.png`）；离屏实窗打开设置窗口逐页签检查：7 个页签 600×420 内无控件越界、无重叠。
+
+## 历史迭代（2027.0101.1053）：动画闪烁根治（色键分层窗口）
 
 1. **根因**：上一轮把窗口改成固定尺寸后，动画每帧仍在调用 `SetWindowRgn` 改圆角 Region。Windows 在可见窗口上改 Region 会触发 DWM 重新合成，新露出的区域在重绘完成前先显示旧帧/背景，肉眼就是“闪”。
 2. **方案**：灵动岛改成**分层色键窗口**——启动时设 `WS_EX_LAYERED | WS_EX_TOOLWINDOW`，`SetLayeredWindowAttributes` 用纯品红 `#FF00FF` 色键 + 全局 alpha 组合（`LWA_COLORKEY | LWA_ALPHA`，新增 `WdNative.SetKeyedAlpha`）。每帧绘制完把圆角形状之外的像素用 `CompositingMode.SourceCopy` 整块涂成色键色（`Graphics.SetClip` 取圆角路径补集，不经过 GDI+ 混合），色键像素完全透明且鼠标穿透。

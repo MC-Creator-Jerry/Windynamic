@@ -1,10 +1,10 @@
 {
-  "version": "2027.0101.1053",
+  "version": "2027.0101.1115",
   "since": "2026-12-31",
   "repo": "MC-Creator-Jerry/Windynamic",
   "releaseAsset": "Windynamic.zip",
   "armAsset": "Windynamic-arm64.zip",
   "checkOnStart": true,
   "platform": "win64",
-  "updated": "2026-12-31"
+  "updated": "2027-01-01"
 }

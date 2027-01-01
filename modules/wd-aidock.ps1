@@ -733,6 +733,10 @@ function Start-WdAiDock {
 
 function Show-WdAiDock {
     param([string]$View = 'chat')
+    if ((Get-Command Test-WdAiEnabled -ErrorAction SilentlyContinue) -and -not (Test-WdAiEnabled)) {
+        try { if (Get-Command Show-WdToast -ErrorAction SilentlyContinue) { Show-WdToast 'AI 助手已禁用：设置 → AI 助手 → 启用' 3200 } } catch { }
+        return
+    }
     if ($script:IslHiddenFs) { $script:IslHiddenFs = $false }
     if (-not $script:DockForm -or $script:DockForm.IsDisposed) { Start-WdAiDock }
     if (-not $script:DockForm -or $script:DockForm.IsDisposed) { return }

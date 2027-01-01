@@ -144,6 +144,8 @@ $dcfg = Get-WdDefaultConfig
 Check 'default ai history keys' ($dcfg.ai.ContainsKey('historyEnabled') -and $dcfg.ai.historyEnabled -eq $true -and $dcfg.ai.ContainsKey('historyMax') -and [int]$dcfg.ai.historyMax -ge 10)
 Check 'default ai agent keys' ($dcfg.ai.ContainsKey('agent') -and $dcfg.ai.agent -eq $true -and $dcfg.ai.ContainsKey('vision') -and $dcfg.ai.ContainsKey('maxToolRounds') -and [int]$dcfg.ai.maxToolRounds -ge 1)
 Check 'default island smartFade keys' ($dcfg.island.ContainsKey('smartFade') -and $dcfg.island.ContainsKey('fadeAlpha') -and [int]$dcfg.island.fadeAlpha -ge 60 -and [int]$dcfg.island.fadeAlpha -le 245)
+Check 'default service switches on' ($dcfg.ai.enabled -eq $true -and $dcfg.optimize.enabled -eq $true -and $dcfg.island.enabled -eq $true -and $dcfg.widgets.enabled -eq $true -and $dcfg.hotkeys.enabled -eq $true -and $dcfg.otp.enabled -eq $true -and $dcfg.update.enabled -eq $true)
+Check 'default island mini/alt keys' ($dcfg.island.ContainsKey('mode') -and [string]$dcfg.island.mode -eq 'normal' -and $dcfg.island.ContainsKey('altClickWhenCovered') -and $dcfg.island.altClickWhenCovered -eq $true)
 
 # --- architecture ---
 $arch = Get-WdArch
@@ -380,6 +382,37 @@ $script:WdCfg.appearance.mode = $savedAppMode
 # --- 截图工具识别（进程名正则口径与 Update-WdFullscreenMode 一致）---
 Check 'screenshot proc name matches' ('screenclipe' -match '^(screenclipe|snippingtool|snipaste|sharex|greenshot|lightshot|lightscreen|gyazo|gyazowin|picpick|hprsnap|fscapture|flameshot|ksnip|snagit)$')
 Check 'game proc not screenshot' ('explorer' -notmatch '^(screenclipe|snippingtool|snipaste|sharex|greenshot|lightshot|lightscreen|gyazo|gyazowin|picpick|hprsnap|fscapture|flameshot|ksnip|snagit)$')
+
+# --- 小灵动岛模式 / Alt 遮挡模式 / 服务总开关 ---
+$switchSaved = $script:WdCfg
+$stateSaved0 = $script:IslState
+$gameSaved0 = $script:IslGameMode
+Reset-WdMediaState
+Check 'ai enabled gate default true' ((Test-WdAiEnabled) -eq $true)
+Check 'optimize enabled gate default true' ((Test-WdOptimizeEnabled) -eq $true)
+$script:WdCfg = @{ island = @{ mode = 'mini'; altClickWhenCovered = $true; smartFade = $true; fadeAlpha = 150 } }
+Check 'mini mode flag reads config' ((Test-WdIslandMiniMode) -eq $true)
+Check 'alt cover flag reads config' ((Test-WdIslandAltCover) -eq $true)
+$script:IslState = 'compact'; $script:IslGameMode = $false
+Update-WdIslandTarget
+Check 'mini idle target small' ($script:IslTarget.W -eq $script:IslWMini -and $script:IslTarget.H -eq $script:IslHMini -and $script:IslWMini -lt $script:IslWCompact)
+$script:WdMedia.Active = $true; $script:WdMedia.Playing = $true; $script:WdMedia.Title = '晴天'; $script:WdMedia.Artist = '周杰伦'
+Update-WdIslandTarget
+Check 'mini media target expands' ($script:IslTarget.W -eq $script:IslWMedia -and $script:IslTarget.H -eq 44)
+Reset-WdMediaState
+$script:WdCfg = @{ island = @{ mode = 'normal'; altClickWhenCovered = $false; smartFade = $true; fadeAlpha = 150 } }
+Check 'normal mode flags off' ((Test-WdIslandMiniMode) -eq $false -and (Test-WdIslandAltCover) -eq $false)
+Update-WdIslandTarget
+Check 'normal idle target unaffected' ($script:IslTarget.W -ge $script:IslWCompact -and $script:IslTarget.H -eq 44)
+$script:WdCfg = @{ ai = @{ enabled = $false; baseUrl = 'https://x/v1'; apiKey = 'sk-test'; model = 'm' }; optimize = @{ enabled = $false; autoMemory = $true } }
+Check 'ai enabled gate off' ((Test-WdAiEnabled) -eq $false)
+Check 'optimize enabled gate off' ((Test-WdOptimizeEnabled) -eq $false)
+Check 'auto mem off when optimize disabled' ((Test-WdAutoMemDue @{ MemPct = 99 }) -eq $false)
+$rOptOff = Invoke-WdOptimize
+Check 'optimize returns disabled note' (@($rOptOff.Notes).Count -ge 1 -and [string]$rOptOff.Notes[0] -like '*禁用*' -and [int]$rOptOff.TempFiles -eq 0 -and [int]$rOptOff.MemMB -eq 0)
+$script:IslState = $stateSaved0; $script:IslGameMode = $gameSaved0
+$script:WdCfg = $switchSaved
+[void](Update-WdIslandTarget)
 
 Write-Host ("SELFTEST_RESULT pass={0} fail={1}" -f $script:SelftestPass, $script:SelftestFail)
 $script:SelftestExit = $(if ($script:SelftestFail -eq 0) { 0 } else { 1 })

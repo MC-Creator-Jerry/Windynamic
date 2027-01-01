@@ -275,12 +275,24 @@ function Clear-WdWorkingSet {
     return $released
 }
 
+function Test-WdOptimizeEnabled {
+    # 系统优化服务总开关（设置 → 系统优化 → 第一个勾选项），缺省视为启用
+    try {
+        if ($script:WdCfg -and $script:WdCfg.optimize -and $script:WdCfg.optimize.ContainsKey('enabled')) { return [bool]$script:WdCfg.optimize.enabled }
+    } catch { }
+    return $true
+}
+
 function Invoke-WdOptimize {
     $res = @{
         TempFiles = 0; TempMB = 0.0
         BrowserFiles = 0; BrowserMB = 0.0; BrowserSkipped = @()
         ThumbFiles = 0; ThumbMB = 0.0
         MemMB = 0.0; Notes = @()
+    }
+    if (-not (Test-WdOptimizeEnabled)) {
+        $res.Notes += '系统优化服务已禁用（设置 → 系统优化 → 启用）'
+        return $res
     }
     $cfg = $script:WdCfg
     $opt = $cfg.optimize
@@ -325,6 +337,7 @@ function Invoke-WdOptimize {
 function Test-WdAutoMemDue {
     # 智能加速：内存占用 >= 90% 且距上次自动释放超过 20 分钟
     param($Snap)
+    if (-not (Test-WdOptimizeEnabled)) { return $false }
     if (-not $script:WdCfg.optimize.autoMemory) { return $false }
     if (-not $Snap) { return $false }
     if ([int]$Snap.MemPct -lt 90) { return $false }

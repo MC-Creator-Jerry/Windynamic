@@ -15,6 +15,14 @@ $script:AiTurnHistoryStart = 0
 $script:AiVisionRetried = $false
 $script:AiPendingImage = ''
 
+function Test-WdAiEnabled {
+    # AI 助手服务总开关（设置 → AI 助手 → 第一个勾选项），缺省视为启用
+    try {
+        if ($script:WdCfg -and $script:WdCfg.ai -and $script:WdCfg.ai.ContainsKey('enabled')) { return [bool]$script:WdCfg.ai.enabled }
+    } catch { }
+    return $true
+}
+
 function Test-WdAiConfigured {
     if (-not $script:WdCfg) { return $false }
     $ai = $script:WdCfg.ai
@@ -340,6 +348,7 @@ function Invalidate-WdAiViews {
 }
 
 function Update-WdAiGlowMode {
+    if (-not (Test-WdAiEnabled)) { Set-WdGlowMode 'off'; return }
     $dockOn = ($null -ne $script:DockForm -and -not $script:DockForm.IsDisposed -and $script:DockForm.Visible)
     $islOn = ($script:IslState -eq 'ai' -and $script:IslForm -and -not $script:IslForm.IsDisposed)
     if ($dockOn -or $islOn) {
@@ -438,6 +447,7 @@ function Send-WdAiPrompt {
     param([string]$Text)
     $q = ([string]$Text).Trim()
     if (-not $q) { return $false }
+    if (-not (Test-WdAiEnabled)) { Show-WdToast 'AI 助手已禁用：设置 → AI 助手 → 启用'; return $false }
     if (-not (Test-WdAiConfigured)) { Show-WdToast 'AI 未配置：托盘 → 设置 → 填 API Key'; return $false }
     if ($script:AiBusy) {
         $script:AiFlash.Text = 'AI 正在思考，请稍候'

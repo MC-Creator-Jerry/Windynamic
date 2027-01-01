@@ -187,3 +187,17 @@
 4. 踩坑：色键不能用 254 这类值（`Format32bppPArgb` 量化后 254→255 导致色键失效），必须用 0/255 极值纯品红；缓冲改 `Format32bppArgb`；形状内不得出现纯品红（已逐像素扫描确认）。
 
 验证：像素级验证（形状外四角=255,0,255；形状内 0 个杂散色键色）；离屏实窗测试（IExtendedStyle 含 0x80000/0x80，panel→ai→compact 动画全程无 paint 报错、缓冲 960×603）；lint 通过；SelfTest 162/162；渲染 22 张。
+
+---
+
+## 十一、2027-01-01 第十轮（版本 2027.0101.1115）：小灵动岛模式 + Alt 遮挡单击 + 设置页签首项为启用服务
+
+用户要求：① 加「小灵动岛」模式（不显示时间 / 系统状态，只在播放媒体、来消息时显示）；② 被窗口遮挡时按住 Alt 单击灵动岛才恢复使用，否则保持半透明；③ 设置每个页签的第一个选项就是启用该服务（默认打开）。
+
+实现：
+1. **小灵动岛**：`island.mode = normal | mini`；`Update-WdIslandTarget` 在 mini 空闲时给 120×32（媒体激活时 330×44），`Draw-WdIslandMiniPill` 只画居中呼吸点（媒体主色缓动 / 主题色）+ 未读小红点；`Draw-WdIslandCompact` 优先判断 mini，游戏模式在 mini 下也走迷你胶囊，不显示时间。
+2. **Alt 遮挡模式**：`island.altClickWhenCovered`（默认 true）。tick 里遮挡判定在 Alt 模式下与鼠标位置解耦：被压住 → 目标 alpha = fadeAlpha 并置 `IslPassiveCovered`；MouseMove 在被动态直接返回（不恢复、不高亮）；MouseClick 在被动态检查 `GetAsyncKeyState(VK_MENU)` / `Control.ModifierKeys`，没按 Alt 直接忽略，按住 Alt → `Activate-WdIslandFromCover`（alpha 255、`IslAltActive`）再执行正常点击；鼠标离开后 `IslAltActive` 复位回到半透明。`Set-WdIslandState` 进入非收起态时立即清除被动状态并恢复不透明（避免面板先半透明闪现）。窗口仍用色键分层（不改 Region / 不加 WS_EX_TRANSPARENT，点击由自身消费而不是穿透到下层窗口）。
+3. **服务总开关**：默认配置新增 `ai.enabled`、`optimize.enabled`、`island.mode`、`island.altClickWhenCovered`；`Test-WdAiEnabled` / `Test-WdOptimizeEnabled` 门控 AI 面板、AI 底部窗口、AI 热键、流光、优化按钮、优化热键、智能加速与 `Invoke-WdOptimize`（禁用时返回说明不执行清理）。设置各页签重排：首个控件统一为「启用…」复选框，外观页的「显示小组件 / 启用全局热键」移回各自页签。
+4. **设置布局校验**：临时离屏脚本用 0 透明度打开设置窗口，逐页签 `DrawToBitmap` 截图并自动比对控件矩形：7 页签均 600×420、无 OUT-OF-PAGE、无 OVERLAP；顺手修正验证码页底部说明与 AI 页底部说明被裁切的问题。
+
+验证：lint 通过；SelfTest 176/176；渲染 24 张；设置 7 页签离屏布局检查通过。

@@ -1,5 +1,6 @@
 {
   "ai": {
+    "enabled": true,
     "model": "glm-4-flash",
     "systemPrompt": "你是 Windynamic 桌面助手，回答简洁、直接、可执行，全部用中文。",
     "apiKey": "",
@@ -15,8 +16,11 @@
     "enabled": true,
     "autoCollapseMs": 1200,
     "position": "top",
+    "mode": "normal",
     "autoHideFullscreen": true,
-    "compactCycle": true
+    "compactCycle": true,
+    "smartFade": true,
+    "altClickWhenCovered": true
   },
   "widgets": {
     "y": -1,
@@ -24,6 +28,7 @@
     "x": -1
   },
   "optimize": {
+    "enabled": true,
     "autoMemory": false,
     "releaseMemory": true,
     "clearTemp": true,

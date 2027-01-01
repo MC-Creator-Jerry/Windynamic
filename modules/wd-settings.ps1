@@ -321,22 +321,23 @@ function Open-WdSettings {
 
         # ===== 页签 1：AI 助手 =====
         $pAi = & $mkPage 'AI 助手'
+        $chkAiEnabled = & $mkCheck $pAi '启用 AI 助手（灵动岛 AI、底部大窗口、AI 热键与屏幕流光特效）' 18 12 ([bool]$cfg.ai.enabled)
         $presets = Get-WdAiPresets
         $presetNames = @('自定义') + @($presets | ForEach-Object { $_.Name })
         $curPreset = 0
         for ($i = 0; $i -lt $presets.Count; $i++) {
             if ([string]$presets[$i].BaseUrl -eq [string]$cfg.ai.baseUrl) { $curPreset = $i + 1; break }
         }
-        $null = & $mkLabel $pAi '服务预设' 18 18 108 26 $sub $null
-        $cbPreset = & $mkCombo $pAi 130 16 424 $presetNames $curPreset
-        $null = & $mkLabel $pAi 'API Base URL' 18 54 108 26 $sub $null
-        $tbUrl = & $mkBox $pAi ([string]$cfg.ai.baseUrl) 130 52 424 28
-        $null = & $mkLabel $pAi '模型' 18 90 108 26 $sub $null
-        $tbModel = & $mkBox $pAi ([string]$cfg.ai.model) 130 88 424 28
-        $null = & $mkLabel $pAi 'API Key' 18 126 108 26 $sub $null
-        $tbKey = & $mkBox $pAi ([string]$cfg.ai.apiKey) 130 124 424 28 $false $true
-        $null = & $mkLabel $pAi '系统提示词' 18 166 108 26 $sub $null
-        $tbPrompt = & $mkBox $pAi ([string]$cfg.ai.systemPrompt) 130 160 424 78 $true $false
+        $null = & $mkLabel $pAi '服务预设' 18 48 108 26 $sub $null
+        $cbPreset = & $mkCombo $pAi 130 46 424 $presetNames $curPreset
+        $null = & $mkLabel $pAi 'API Base URL' 18 82 108 26 $sub $null
+        $tbUrl = & $mkBox $pAi ([string]$cfg.ai.baseUrl) 130 80 424 28
+        $null = & $mkLabel $pAi '模型' 18 116 108 26 $sub $null
+        $tbModel = & $mkBox $pAi ([string]$cfg.ai.model) 130 114 424 28
+        $null = & $mkLabel $pAi 'API Key' 18 150 108 26 $sub $null
+        $tbKey = & $mkBox $pAi ([string]$cfg.ai.apiKey) 130 148 424 28 $false $true
+        $null = & $mkLabel $pAi '系统提示词' 18 186 108 26 $sub $null
+        $tbPrompt = & $mkBox $pAi ([string]$cfg.ai.systemPrompt) 130 180 424 62 $true $false
         $null = & $mkLabel $pAi '记忆轮数' 18 252 108 26 $sub $null
         $numTurns = & $mkNum $pAi 130 250 72 1 20 ([Math]::Max(1, [int]$cfg.ai.maxTurns))
         $null = & $mkLabel $pAi '连续对话最多携带的历史轮数（每轮 = 问 + 答）' 214 252 340 22 $sub $fSmall
@@ -344,7 +345,7 @@ function Open-WdSettings {
         $chkHistory = & $mkCheck $pAi '保存 AI 对话历史（本机 config\ai-history.json，最多保留 40 条，可删除/清空）' 18 286 ([bool]$cfg.ai.historyEnabled)
         $chkAgent = & $mkCheck $pAi '允许 AI 调用工具操作电脑（鼠标 / 键盘 / 打开程序 / 打开网址 / 系统操作）' 18 314 ([bool]$cfg.ai.agent)
         $chkVision = & $mkCheck $pAi '允许 AI 看屏幕（需要模型支持图片输入，如 gpt-4o-mini / qwen-vl / glm-4v）' 18 342 ([bool]$cfg.ai.vision)
-        $null = & $mkLabel $pAi "支持 DeepSeek / 通义千问 / Kimi / 智谱 / OpenAI 等 OpenAI 兼容接口。`nKey 与对话历史只保存在本机 config\ 目录，不会上传到除你填写的接口以外的任何地方；AI 的鼠标键盘操作仅在勾选工具权限后生效。" 18 372 540 38 $sub $fSmall
+        $null = & $mkLabel $pAi "支持 DeepSeek / 通义千问 / Kimi / 智谱 / OpenAI 等 OpenAI 兼容接口。`nKey 与对话历史只保存在本机 config\ 目录，不会上传到除你填写的接口以外的任何地方；AI 的鼠标键盘操作仅在勾选工具权限后生效。" 18 366 566 46 $sub $fSmall
 
         $cbPreset.Add_SelectedIndexChanged({
             try {
@@ -359,55 +360,60 @@ function Open-WdSettings {
 
         # ===== 页签 2：外观与行为 =====
         $pUi = & $mkPage '外观与行为'
-        $null = & $mkLabel $pUi '主题色' 18 18 108 26 $sub $null
+        $chkIsland = & $mkCheck $pUi '启用灵动岛（屏幕边缘悬浮胶囊；关闭后可用热键或托盘重新打开面板）' 18 12 ([bool]$cfg.island.enabled)
+        $null = & $mkLabel $pUi '主题色' 18 48 108 26 $sub $null
         $themeItems = @('cyan', 'violet', 'amber', 'emerald')
         $themeIdx = [Array]::IndexOf($themeItems, [string]$cfg.theme)
-        $cbTheme = & $mkCombo $pUi 130 16 160 $themeItems $(if ($themeIdx -lt 0) { 0 } else { $themeIdx })
-        $null = & $mkLabel $pUi '显示模式' 320 18 70 26 $sub $null
+        $cbTheme = & $mkCombo $pUi 130 46 160 $themeItems $(if ($themeIdx -lt 0) { 0 } else { $themeIdx })
+        $null = & $mkLabel $pUi '显示模式' 320 48 70 26 $sub $null
         $modeItems = @('深色', '浅色', '自动（按时间切换）')
         $modeIdx = 0
         if ([string]$cfg.appearance.mode -eq 'light') { $modeIdx = 1 } elseif ([string]$cfg.appearance.mode -eq 'auto') { $modeIdx = 2 }
-        $cbMode = & $mkCombo $pUi 392 16 154 $modeItems $modeIdx
-        $null = & $mkLabel $pUi '灵动岛位置' 18 54 108 26 $sub $null
+        $cbMode = & $mkCombo $pUi 392 46 154 $modeItems $modeIdx
+        $null = & $mkLabel $pUi '灵动岛位置' 18 84 108 26 $sub $null
         $posIdx = $(if ([string]$cfg.island.position -eq 'bottom') { 1 } else { 0 })
-        $cbPos = & $mkCombo $pUi 130 52 160 @('屏幕顶部', '屏幕底部') $posIdx
-        $null = & $mkLabel $pUi '专注时长' 18 90 108 26 $sub $null
-        $numFocus = & $mkNum $pUi 130 88 72 1 180 ([Math]::Max(1, [int]$cfg.focus.minutes))
-        $null = & $mkLabel $pUi '分钟' 210 90 60 26 $sub $null
+        $cbPos = & $mkCombo $pUi 130 82 150 @('屏幕顶部', '屏幕底部') $posIdx
+        $miniIdx = $(if ([string]$cfg.island.mode -eq 'mini') { 1 } else { 0 })
+        $null = & $mkLabel $pUi '灵动岛模式' 310 84 82 26 $sub $null
+        $cbIslMode = & $mkCombo $pUi 396 82 150 @('标准', '小灵动岛') $miniIdx
+        $null = & $mkLabel $pUi '专注时长' 18 120 108 26 $sub $null
+        $numFocus = & $mkNum $pUi 130 118 72 1 180 ([Math]::Max(1, [int]$cfg.focus.minutes))
+        $null = & $mkLabel $pUi '分钟' 210 120 60 26 $sub $null
 
-        $chkAuto = & $mkCheck $pUi '开机自启动（用 wscript 无窗口启动）' 18 126 ([bool](Test-WdAutoStart))
-        $chkIsland = & $mkCheck $pUi '显示灵动岛' 18 154 ([bool]$cfg.island.enabled)
-        $chkWidgets = & $mkCheck $pUi '显示桌面小组件（固定在桌面层，可拖动，双击打开面板，右键调显示内容）' 18 182 ([bool]$cfg.widgets.enabled)
-        $chkCycle = & $mkCheck $pUi '收起态每 4 秒在「CPU/内存」与「实时网速」之间轮播' 18 210 ([bool]$cfg.island.compactCycle)
-        $chkSeconds = & $mkCheck $pUi '灵动岛时间显示到秒（HH:mm:ss）' 18 238 ([bool]$cfg.island.showSeconds)
-        $chkFullscreen = & $mkCheck $pUi '游戏 / 全屏视频时自动收起到屏幕顶部小胶囊，并隐藏小组件与 AI 底部窗口' 18 266 ([bool]$cfg.island.autoHideFullscreen)
-        $chkFade = & $mkCheck $pUi '灵动岛被其他窗口压住且鼠标不在上面时自动半透明（移上去立刻恢复）' 18 294 ([bool]$cfg.island.smartFade)
-        $chkHotkeys = & $mkCheck $pUi '启用全局热键' 18 322 ([bool]$cfg.hotkeys.enabled)
-        $chkGlow = & $mkCheck $pUi 'AI 对话时屏幕四周显示流光特效（类 Apple Intelligence 氛围光）' 18 350 ([bool]$cfg.ai.glow)
-        $null = & $mkLabel $pUi '显示模式「自动」= 8:00–19:00 浅色，其余时间深色；切换即刻生效，无需重启。' 18 384 566 20 $sub $fSmall
-        $null = & $mkLabel $pUi '音乐播放时收起态自动变成音乐胶囊：点右侧图标切换播放/暂停，点胶囊其他区域展开面板。' 18 406 566 20 $sub $fSmall
+        $chkAuto = & $mkCheck $pUi '开机自启动（用 wscript 无窗口启动）' 18 156 ([bool](Test-WdAutoStart))
+        $chkCycle = & $mkCheck $pUi '收起态每 4 秒在「CPU/内存」与「实时网速」之间轮播' 18 184 ([bool]$cfg.island.compactCycle)
+        $chkSeconds = & $mkCheck $pUi '灵动岛时间显示到秒（HH:mm:ss）' 18 212 ([bool]$cfg.island.showSeconds)
+        $chkFullscreen = & $mkCheck $pUi '游戏 / 全屏视频时自动收起到屏幕顶部小胶囊，并隐藏小组件与 AI 底部窗口' 18 240 ([bool]$cfg.island.autoHideFullscreen)
+        $chkFade = & $mkCheck $pUi '灵动岛被其他窗口压住时自动变半透明（最多降到右侧设定的透明度）' 18 268 ([bool]$cfg.island.smartFade)
+        $chkAlt = & $mkCheck $pUi '被压住时保持半透明：只有按住 Alt 单击灵动岛才恢复使用（否则不响应悬停和点击）' 18 296 ([bool]$cfg.island.altClickWhenCovered)
+        $chkGlow = & $mkCheck $pUi 'AI 对话时屏幕四周显示流光特效（类 Apple Intelligence 氛围光）' 18 324 ([bool]$cfg.ai.glow)
+        $null = & $mkLabel $pUi '小灵动岛：不显示时间、系统状态与设备图标，空闲时只保留小胶囊；播放媒体、来消息时自动展开。' 18 350 566 20 $sub $fSmall
+        $null = & $mkLabel $pUi '显示模式「自动」= 8:00–19:00 浅色，其余时间深色；切换即刻生效，无需重启。' 18 372 566 20 $sub $fSmall
+        $null = & $mkLabel $pUi '音乐播放时收起态自动变成音乐胶囊：点右侧图标切换播放/暂停，点胶囊其他区域展开面板。' 18 394 566 20 $sub $fSmall
 
         # ===== 页签 3：小组件 =====
         $pWdg = & $mkPage '小组件'
-        $null = & $mkLabel $pWdg '桌面小组件显示内容（也可右键小组件快速调整，保存后立即生效）：' 18 12 540 22 $sub $fSmall
-        $chkWdgClock = & $mkCheck $pWdg '时钟与日期' 18 42 ([bool]$cfg.widgets.showClock)
-        $chkWdgCpu = & $mkCheck $pWdg 'CPU 占用' 18 70 ([bool]$cfg.widgets.showCpu)
-        $chkWdgMem = & $mkCheck $pWdg '内存占用' 18 98 ([bool]$cfg.widgets.showMem)
-        $chkWdgDisk = & $mkCheck $pWdg '磁盘占用（C 盘）' 18 126 ([bool]$cfg.widgets.showDisk)
-        $chkWdgNet = & $mkCheck $pWdg '实时网速（上行 / 下行）' 18 154 ([bool]$cfg.widgets.showNet)
-        $chkWdgBattery = & $mkCheck $pWdg '电池 / 充电状态' 18 182 ([bool]$cfg.widgets.showBattery)
-        $null = & $mkLabel $pWdg "小组件固定在桌面层，可拖动；双击打开灵动岛面板。`n隐藏全部内容时只保留强调条与状态点；高度随显示内容自动变化。" 18 216 540 40 $sub $fSmall
+        $chkWidgets = & $mkCheck $pWdg '启用桌面小组件（固定在桌面层，可拖动，双击打开面板，右键调显示内容）' 18 12 ([bool]$cfg.widgets.enabled)
+        $null = & $mkLabel $pWdg '桌面小组件显示内容（也可右键小组件快速调整，保存后立即生效）：' 18 44 540 22 $sub $fSmall
+        $chkWdgClock = & $mkCheck $pWdg '时钟与日期' 18 74 ([bool]$cfg.widgets.showClock)
+        $chkWdgCpu = & $mkCheck $pWdg 'CPU 占用' 18 102 ([bool]$cfg.widgets.showCpu)
+        $chkWdgMem = & $mkCheck $pWdg '内存占用' 18 130 ([bool]$cfg.widgets.showMem)
+        $chkWdgDisk = & $mkCheck $pWdg '磁盘占用（C 盘）' 18 158 ([bool]$cfg.widgets.showDisk)
+        $chkWdgNet = & $mkCheck $pWdg '实时网速（上行 / 下行）' 18 186 ([bool]$cfg.widgets.showNet)
+        $chkWdgBattery = & $mkCheck $pWdg '电池 / 充电状态' 18 214 ([bool]$cfg.widgets.showBattery)
+        $null = & $mkLabel $pWdg "小组件固定在桌面层，可拖动；双击打开灵动岛面板。`n隐藏全部内容时只保留强调条与状态点；高度随显示内容自动变化。" 18 246 566 40 $sub $fSmall
 
         # ===== 页签 4：快捷键 =====
         $pKey = & $mkPage '快捷键'
-        $null = & $mkLabel $pKey '点击下面的输入框，然后直接按下想要的组合键（至少包含 Ctrl / Alt / Shift / Win 之一）' 18 12 566 22 $sub $fSmall
-        $null = & $mkLabel $pKey '录制中按 Esc 取消；按 Backspace / Delete 清除绑定；与其它动作冲突时自动交换。保存后立即生效。' 18 32 566 22 $sub $fSmall
+        $chkHotkeys = & $mkCheck $pKey '启用全局热键（在任何程序前台时都响应）' 18 12 ([bool]$cfg.hotkeys.enabled)
+        $null = & $mkLabel $pKey '点击下面的输入框，然后直接按下想要的组合键（至少包含 Ctrl / Alt / Shift / Win 之一）' 18 42 566 22 $sub $fSmall
+        $null = & $mkLabel $pKey '录制中按 Esc 取消；按 Backspace / Delete 清除绑定；与其它动作冲突时自动交换。保存后立即生效。' 18 62 566 22 $sub $fSmall
         $hkItems = Get-WdHotkeyItems
         $hkValues = Get-WdHotkeyBindings
         $hkBoxes = @{}
         $hkNotes = @{}
         $script:WdHotkeyCaptureKey = ''
-        $hkHint = & $mkLabel $pKey '' 18 282 566 22 $accent $fSmall
+        $hkHint = & $mkLabel $pKey '' 140 318 444 22 $accent $fSmall
         $hkRefresh = {
             foreach ($it in $hkItems) {
                 $key = [string]$it.Key
@@ -428,7 +434,7 @@ function Open-WdSettings {
         for ($i = 0; $i -lt $hkItems.Count; $i++) {
             $it = $hkItems[$i]
             $key = [string]$it.Key
-            $y = 66 + $i * 44
+            $y = 96 + $i * 44
             $null = & $mkLabel $pKey ([string]$it.Label) 18 $y 148 30 $fg $null
             $bx = New-Object System.Windows.Forms.TextBox
             $bx.SetBounds([int](172 * $k), [int](($y + 1) * $k), [int](250 * $k), [int](30 * $k))
@@ -478,7 +484,7 @@ function Open-WdSettings {
                 & $hkRefresh
             } catch { }
         })
-        $null = & $mkLabel $pKey "全局热键在任何程序前台时都会响应。`n若组合键已被系统或其它软件占用，保存后会提示注册失败并尽可能回退；AI 底部窗口被占用时会自动改用候选组合键。" 140 312 444 44 $sub $fSmall
+        $null = & $mkLabel $pKey "全局热键在任何程序前台时都会响应。`n若组合键已被系统或其它软件占用，保存后会提示注册失败并尽可能回退；AI 底部窗口被占用时会自动改用候选组合键。" 140 344 444 44 $sub $fSmall
         & $hkRefresh
 
         # ===== 页签 4：验证码 =====
@@ -502,22 +508,23 @@ function Open-WdSettings {
         $tbOtpPass = & $mkBox $pOtp ([string]$cfg.otp.imapPass) 404 230 130 28 $false $true
         $null = & $mkLabel $pOtp '轮询间隔（秒）' 18 268 108 26 $sub $null
         $numOtpInterval = & $mkNum $pOtp 130 266 90 20 3600 ([Math]::Max(20, [int]$cfg.otp.imapIntervalSec))
-        $null = & $mkLabel $pOtp "常用：QQ 邮箱 imap.qq.com:993 ｜ 163 邮箱 imap.163.com:993 ｜ Outlook outlook.office365.com:993。`n授权码不是登录密码：QQ/163 在邮箱设置里开启 IMAP 并生成授权码。账号与授权码只保存在本机 config\settings.json。" 18 302 560 40 $sub $fSmall
+        $null = & $mkLabel $pOtp "常用：QQ 邮箱 imap.qq.com:993 ｜ 163 邮箱 imap.163.com:993 ｜ Outlook outlook.office365.com:993。`n授权码不是登录密码：QQ/163 在邮箱设置里开启 IMAP 并生成授权码。账号与授权码只保存在本机 config\settings.json。" 18 300 570 56 $sub $fSmall
 
-        # ===== 页签 5：系统优化 =====
+        # ===== 页签 6：系统优化 =====
         $pOpt = & $mkPage '系统优化'
-        $null = & $mkLabel $pOpt '一键优化包含以下清理项（全部为安全项，不改注册表、不删文档）：' 18 16 540 24 $sub $fSmall
-        $chkTemp = & $mkCheck $pOpt '清理临时文件（%TEMP% 顶层文件，占用中的跳过）' 18 48 ([bool]$cfg.optimize.clearTemp)
-        $chkBrowser = & $mkCheck $pOpt '清理浏览器缓存（Edge / Chrome / Brave 的 Cache，浏览器运行时跳过）' 18 80 ([bool]$cfg.optimize.browserCache)
-        $chkThumb = & $mkCheck $pOpt '清理缩略图缓存（thumbcache_*.db，占用中的跳过）' 18 112 ([bool]$cfg.optimize.thumbCache)
-        $chkRecycle = & $mkCheck $pOpt '清空回收站（默认关闭，勾选后一键优化会清空回收站）' 18 144 ([bool]$cfg.optimize.emptyRecycleBin)
-        $chkMem = & $mkCheck $pOpt '释放内存（对各进程调用 EmptyWorkingSet，不杀进程）' 18 176 ([bool]$cfg.optimize.releaseMemory)
-        $chkAutoMem = & $mkCheck $pOpt '智能加速：内存占用 ≥ 90% 时自动释放（每 20 分钟最多一次）' 18 208 ([bool]$cfg.optimize.autoMemory)
+        $chkOptEnabled = & $mkCheck $pOpt '启用系统优化服务（立即优化、灵动岛「一键优化」按钮、优化热键与智能加速）' 18 12 ([bool]$cfg.optimize.enabled)
+        $null = & $mkLabel $pOpt '一键优化包含以下清理项（全部为安全项，不改注册表、不删文档）：' 18 44 540 24 $sub $fSmall
+        $chkTemp = & $mkCheck $pOpt '清理临时文件（%TEMP% 顶层文件，占用中的跳过）' 18 74 ([bool]$cfg.optimize.clearTemp)
+        $chkBrowser = & $mkCheck $pOpt '清理浏览器缓存（Edge / Chrome / Brave 的 Cache，浏览器运行时跳过）' 18 102 ([bool]$cfg.optimize.browserCache)
+        $chkThumb = & $mkCheck $pOpt '清理缩略图缓存（thumbcache_*.db，占用中的跳过）' 18 130 ([bool]$cfg.optimize.thumbCache)
+        $chkRecycle = & $mkCheck $pOpt '清空回收站（默认关闭，勾选后一键优化会清空回收站）' 18 158 ([bool]$cfg.optimize.emptyRecycleBin)
+        $chkMem = & $mkCheck $pOpt '释放内存（对各进程调用 EmptyWorkingSet，不杀进程）' 18 186 ([bool]$cfg.optimize.releaseMemory)
+        $chkAutoMem = & $mkCheck $pOpt '智能加速：内存占用 ≥ 90% 时自动释放（每 20 分钟最多一次）' 18 214 ([bool]$cfg.optimize.autoMemory)
 
-        $btnOptNow = & $mkBtn $pOpt '立即优化' 18 248 112 34 $true
-        $btnStartup = & $mkBtn $pOpt '查看启动项…' 142 248 124 34 $false
+        $btnOptNow = & $mkBtn $pOpt '立即优化' 18 250 112 34 $true
+        $btnStartup = & $mkBtn $pOpt '查看启动项…' 142 250 124 34 $false
         $lblOptResult = & $mkLabel $pOpt '' 18 294 530 52 $sub $fSmall
-        $null = & $mkLabel $pOpt "内存释放原理：通知系统回收进程工作集（进程继续运行，需要时可重新换入）。首次运行或刚开机时释放量看起来会偏大，属正常现象。" 18 356 540 38 $sub $fSmall
+        $null = & $mkLabel $pOpt "内存释放原理：通知系统回收进程工作集（进程继续运行，需要时可重新换入）。首次运行或刚开机时释放量看起来会偏大，属正常现象。" 18 352 540 38 $sub $fSmall
 
         $btnOptNow.Add_Click({
             try {
@@ -535,23 +542,23 @@ function Open-WdSettings {
         })
         $btnStartup.Add_Click({ try { Show-WdStartupViewer } catch { } })
 
-        # ===== 页签 5：关于与更新 =====
+        # ===== 页签 7：关于与更新 =====
         $pAbout = & $mkPage '关于与更新'
         $fBig = New-Object System.Drawing.Font('Microsoft YaHei UI', 14, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
-        $null = & $mkLabel $pAbout ('Windynamic  ' + $script:WdVersion) 18 14 460 34 $fg $fBig
-        $null = & $mkLabel $pAbout '灵动岛 · 桌面小组件 · 系统优化 · AI 助手 · 自动更新（PowerShell + WinForms，无第三方依赖）' 18 50 550 22 $sub $fSmall
+        $null = & $mkLabel $pAbout ('Windynamic  ' + $script:WdVersion) 18 10 460 34 $fg $fBig
+        $null = & $mkLabel $pAbout '灵动岛 · 桌面小组件 · 系统优化 · AI 助手 · 自动更新（PowerShell + WinForms，无第三方依赖）' 18 44 566 20 $sub $fSmall
+        $chkUpdate = & $mkCheck $pAbout '启用自动更新（GitHub Releases；启动后静默检查一次）' 18 72 ([bool]$cfg.update.enabled)
+        $btnCheck = & $mkBtn $pAbout '检查更新' 18 104 112 34 $false
+        $lblUpd = & $mkLabel $pAbout '' 142 104 430 34 $sub $fSmall
         try {
             $info = Get-WdSystemInfo
             $sysLines = @()
             foreach ($kk in @($info.Keys)) { $sysLines += ([string]$kk + '：' + [string]$info[$kk]) }
-            $null = & $mkLabel $pAbout ($sysLines -join "`n") 18 80 560 122 $sub $fSmall
+            $null = & $mkLabel $pAbout ($sysLines -join "`n") 18 146 566 150 $sub $fSmall
         } catch { }
-        $chkUpdate = & $mkCheck $pAbout '启用自动更新（GitHub Releases；启动后静默检查一次）' 18 212 ([bool]$cfg.update.enabled)
-        $btnCheck = & $mkBtn $pAbout '检查更新' 18 248 112 34 $false
-        $lblUpd = & $mkLabel $pAbout '' 142 248 430 34 $sub $fSmall
-        $null = & $mkLabel $pAbout ('更新仓库：' + (Get-WdUpdateRepo) + "`n更新只覆盖程序文件，config/（你的设置、API Key 与 AI 历史）和 logs/ 永远保留；更新前自动备份旧文件到 %LOCALAPPDATA%\Windynamic\backup。`nARM64 设备会自动下载 Windynamic-arm64.zip（实验版，未做实机测试，详见产品站说明）。") 18 294 560 62 $sub $fSmall
+        $null = & $mkLabel $pAbout ('更新仓库：' + (Get-WdUpdateRepo) + "`n更新只覆盖程序文件，config/（你的设置、API Key 与 AI 历史）和 logs/ 永远保留；更新前自动备份旧文件到 %LOCALAPPDATA%\Windynamic\backup。`nARM64 设备会自动下载 Windynamic-arm64.zip（实验版，未做实机测试，详见产品站说明）。") 18 302 566 62 $sub $fSmall
         if (Test-WdArm64) {
-            $null = & $mkLabel $pAbout '⚠ 当前运行的是 ARM64 实验构建：未在真实 ARM 设备上完成测试，使用后果需要自行承担。' 18 366 560 36 $pal.Danger $fSmall
+            $null = & $mkLabel $pAbout '⚠ 当前运行的是 ARM64 实验构建：未在真实 ARM 设备上完成测试，使用后果需要自行承担。' 18 370 566 36 $pal.Danger $fSmall
         }
 
         $btnCheck.Add_Click({
@@ -650,6 +657,7 @@ function Open-WdSettings {
             $pb.BringToFront()
         } catch { Write-WdLog ("brand lockup: " + $_.Exception.Message) }
         $applyAll = {
+            $cfg.ai.enabled = [bool]$chkAiEnabled.Checked
             $cfg.ai.baseUrl = ([string]$tbUrl.Text).Trim()
             $cfg.ai.model = ([string]$tbModel.Text).Trim()
             $cfg.ai.apiKey = ([string]$tbKey.Text).Trim()
@@ -660,6 +668,7 @@ function Open-WdSettings {
             $cfg.ai.vision = [bool]$chkVision.Checked
             $cfg.theme = [string]$cbTheme.SelectedItem
             $cfg.island.position = $(if ($cbPos.SelectedIndex -eq 1) { 'bottom' } else { 'top' })
+            $cfg.island.mode = $(if ($cbIslMode.SelectedIndex -eq 1) { 'mini' } else { 'normal' })
             $cfg.focus.minutes = [int]$numFocus.Value
             $cfg.island.enabled = [bool]$chkIsland.Checked
             $cfg.widgets.enabled = [bool]$chkWidgets.Checked
@@ -667,6 +676,7 @@ function Open-WdSettings {
             $cfg.island.showSeconds = [bool]$chkSeconds.Checked
             $cfg.island.autoHideFullscreen = [bool]$chkFullscreen.Checked
             $cfg.island.smartFade = [bool]$chkFade.Checked
+            $cfg.island.altClickWhenCovered = [bool]$chkAlt.Checked
             $cfg.appearance.mode = @('dark', 'light', 'auto')[$cbMode.SelectedIndex]
             $cfg.widgets.showClock = [bool]$chkWdgClock.Checked
             $cfg.widgets.showCpu = [bool]$chkWdgCpu.Checked
@@ -687,6 +697,7 @@ function Open-WdSettings {
             $cfg.hotkeys.bindings = $hkSave
             $cfg.ai.glow = [bool]$chkGlow.Checked
             $cfg.update.enabled = [bool]$chkUpdate.Checked
+            $cfg.optimize.enabled = [bool]$chkOptEnabled.Checked
             $cfg.optimize.clearTemp = [bool]$chkTemp.Checked
             $cfg.optimize.browserCache = [bool]$chkBrowser.Checked
             $cfg.optimize.thumbCache = [bool]$chkThumb.Checked
@@ -716,8 +727,15 @@ function Open-WdSettings {
             Update-WdThemeMode
             [void](Set-WdAutoStart ([bool]$chkAuto.Checked))
             try {
-                if (-not [bool]$cfg.ai.glow) { Stop-WdGlow -Immediate $true }
+                if (-not [bool]$cfg.ai.enabled -or -not [bool]$cfg.ai.glow) { Stop-WdGlow -Immediate $true }
                 else { Update-WdAiGlowMode }
+            } catch { }
+            try {
+                # AI 服务关闭：收起 AI 面板与底部 AI 窗口
+                if (-not [bool]$cfg.ai.enabled) {
+                    if ($script:IslState -eq 'ai') { Set-WdIslandState (Get-WdIdleState) }
+                    if (Get-Command Hide-WdAiDock -ErrorAction SilentlyContinue) { Hide-WdAiDock }
+                }
             } catch { }
 
             if ($cfg.island.enabled) {

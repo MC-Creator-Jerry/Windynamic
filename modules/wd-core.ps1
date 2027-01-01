@@ -3,7 +3,7 @@
 
 if (-not $script:WdRoot) { $script:WdRoot = Split-Path -Parent $PSScriptRoot }
 
-$script:WdVersion = '2027.0101.1053'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
+$script:WdVersion = '2027.0101.1115'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
 $script:WdLogFile = Join-Path $script:WdRoot 'logs\windynamic.log'
 
 # ---------- logging ----------
@@ -84,11 +84,13 @@ function Get-WdDefaultConfig {
             enabled = $true
             topMargin = 10
             position = 'top'              # top | bottom
+            mode = 'normal'               # normal 标准 | mini 小灵动岛（不显示时间/系统状态，仅播放媒体与来消息时展开）
             autoCollapseMs = 1200
             compactCycle = $true          # 收起态在 CPU/内存 与 网速 之间轮播
             autoHideFullscreen = $true    # 全屏应用（游戏/视频）时自动收起为顶部小胶囊，并隐藏小组件
-            smartFade = $true             # 收起态胶囊被其他窗口遮挡且鼠标不在上面时自动半透明
+            smartFade = $true             # 收起态胶囊被其他窗口遮挡时自动变半透明
             fadeAlpha = 150               # 被遮挡时的透明度（0-255）
+            altClickWhenCovered = $true   # 被遮挡时保持半透明；按住 Alt 单击灵动岛才恢复使用（否则不响应）
             showSeconds = $false          # 灵动岛时间显示到秒（HH:mm:ss）
         }
         widgets = @{
@@ -113,6 +115,7 @@ function Get-WdDefaultConfig {
             maxItems = 20                 # 列表最多保留条数
         }
         ai = @{
+            enabled = $true               # AI 助手服务总开关
             baseUrl = 'https://api.openai.com/v1'
             apiKey = ''
             model = 'gpt-4o-mini'
@@ -158,6 +161,7 @@ function Get-WdDefaultConfig {
             maxItems = 8                 # 列表最多保留条数
         }
         optimize = @{
+            enabled = $true               # 系统优化服务总开关
             clearTemp = $true
             browserCache = $true
             thumbCache = $true

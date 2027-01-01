@@ -40,10 +40,14 @@ $script:IslMediaCol = [System.Drawing.Color]::Empty   # 呼吸点颜色（媒体
 $script:IslDevSig = ''
 $script:IslNotifySig = ''
 $script:IslLastThemeCheck = [DateTime]::MinValue
+$script:IslPassiveCovered = $false    # 被其他窗口压住且处于「Alt 单击才使用」的半透明被动状态
+$script:IslAltActive = $false         # 已按住 Alt 单击激活，鼠标离开前保持可用
 
 # ---------- layout constants (logical px) ----------
 $script:IslWCompact = 306.0
 $script:IslWMedia = 330.0
+$script:IslWMini = 120.0              # 小灵动岛：不显示时间/系统状态，仅一枚小胶囊
+$script:IslHMini = 32.0
 $script:IslWFocus = 200.0
 $script:IslWToast = 400.0
 $script:IslWPanel = 480.0
@@ -68,6 +72,23 @@ $script:IslBufW = 0
 $script:IslBufH = 0
 $script:IslBufG = $null
 $script:IslLastSig = ''
+
+# ---------- 模式开关 ----------
+function Test-WdIslandMiniMode {
+    # 小灵动岛模式（设置 → 外观与行为 → 灵动岛模式 = 小灵动岛）
+    try {
+        if ($script:WdCfg -and $script:WdCfg.island -and $script:WdCfg.island.ContainsKey('mode')) { return ([string]$script:WdCfg.island.mode -eq 'mini') }
+    } catch { }
+    return $false
+}
+
+function Test-WdIslandAltCover {
+    # 被遮挡时：保持半透明，按住 Alt 单击灵动岛才恢复使用（否则不响应点击）
+    try {
+        if ($script:WdCfg -and $script:WdCfg.island -and $script:WdCfg.island.ContainsKey('altClickWhenCovered')) { return [bool]$script:WdCfg.island.altClickWhenCovered }
+    } catch { }
+    return $false
+}
 
 # ---------- geometry ----------
 function Get-WdIslandBounds {
@@ -202,6 +223,12 @@ function Update-WdIslandTarget {
     $st = $script:IslState
     switch ($st) {
         'compact' {
+            # 小灵动岛：不显示时间/系统状态/设备图标；空闲时只是一枚小胶囊，正在播放媒体时才展开成音乐胶囊
+            if (Test-WdIslandMiniMode) {
+                if (Test-WdMediaActive) { $script:IslTarget = @{ W = $script:IslWMedia; H = 44.0 } }
+                else { $script:IslTarget = @{ W = $script:IslWMini; H = $script:IslHMini } }
+                break
+            }
             if ($script:IslGameMode) { $script:IslTarget = @{ W = 136.0; H = 26.0 }; break }
             $extra = 0
             try { $extra = Get-WdCompactExtraWidth } catch { }
@@ -225,6 +252,16 @@ function Set-WdIslandState {
     Update-WdIslandTarget
     $script:IslOutSince = $null
     $script:IslHover = ''
+    # 非收起态（面板 / AI / toast 等）不参与「遮挡半透明」：立刻恢复不透明并清掉被动状态
+    if ($State -ne 'compact' -and $State -ne 'focus') {
+        $script:IslPassiveCovered = $false
+        $script:IslAltActive = $false
+        if ($script:IslDimTarget -ne 255 -or $script:IslDimDirty) {
+            $script:IslDimTarget = 255
+            $script:IslDimDirty = $false
+            try { if ($script:IslForm -and -not $script:IslForm.IsDisposed) { [WdNative]::SetKeyedAlpha($script:IslForm.Handle, [byte]255) } } catch { }
+        }
+    }
     Update-WdIslandChildren
     if ($script:IslTimer) { try { $script:IslTimer.Interval = 33 } catch { } }
     if ($script:IslForm -and -not $script:IslForm.IsDisposed) { $script:IslForm.Invalidate() }
@@ -367,9 +404,31 @@ function Draw-WdIslandGamePill {
     $b2.Dispose(); $f2.Dispose()
 }
 
+function Draw-WdIslandMiniPill {
+    # 小灵动岛空闲态：只有居中的呼吸点（不显示时间、系统状态、设备图标）
+    param($G, [single]$W, [single]$H)
+    $th = $script:WdTheme
+    $dotCol = $th.Accent
+    if ($script:IslMediaCol -and $script:IslMediaCol -ne [System.Drawing.Color]::Empty) { $dotCol = $script:IslMediaCol }
+    $ring = 13.0
+    $hb = New-Object System.Drawing.SolidBrush($th.AccentDim)
+    $G.FillEllipse($hb, [single](($W - $ring) / 2.0), [single](($H - $ring) / 2.0), [single]$ring, [single]$ring); $hb.Dispose()
+    $dw = 6.0
+    $db = New-Object System.Drawing.SolidBrush($dotCol)
+    $G.FillEllipse($db, [single](($W - $dw) / 2.0), [single](($H - $dw) / 2.0), [single]$dw, [single]$dw); $db.Dispose()
+    # 有未读消息：右上角小红点
+    $unread = 0
+    try { $unread = Get-WdNotifyUnread } catch { }
+    if ($unread -gt 0) {
+        $rd = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(239, 68, 68))
+        $G.FillEllipse($rd, [single]($W - 15.0), [single]5.0, [single]7.0, [single]7.0); $rd.Dispose()
+    }
+}
+
 function Draw-WdIslandCompact {
     param($G, [single]$W, [single]$H)
     if (Test-WdMediaActive) { Draw-WdIslandMediaCompact $G $W $H; return }
+    if (Test-WdIslandMiniMode) { Draw-WdIslandMiniPill $G $W $H; return }
     if ($script:IslGameMode) { Draw-WdIslandGamePill $G $W $H; return }
     $th = $script:WdTheme
     # 呼吸点：媒体播放时取封面主色（IslMediaCol 已在 tick 里缓动），否则用主题强调色
@@ -780,6 +839,10 @@ function Get-WdHit {
 }
 
 function Enter-WdAiMode {
+    if ((Get-Command Test-WdAiEnabled -ErrorAction SilentlyContinue) -and -not (Test-WdAiEnabled)) {
+        Show-WdToast 'AI 助手已禁用：设置 → AI 助手 → 启用' 3200
+        return
+    }
     Set-WdIslandState 'ai'
     if ($script:IslAiBox) {
         try { $script:IslForm.Activate(); $script:IslAiBox.Focus() } catch { }
@@ -795,6 +858,7 @@ function Start-WdAiQuestion {
     if (-not $script:IslAiBox) { return }
     $q = ([string]$script:IslAiBox.Text).Trim()
     if (-not $q) { return }
+    if ((Get-Command Test-WdAiEnabled -ErrorAction SilentlyContinue) -and -not (Test-WdAiEnabled)) { Show-WdToast 'AI 助手已禁用：设置 → AI 助手 → 启用' 3200; return }
     if (-not (Test-WdAiConfigured)) { Show-WdToast 'AI 未配置：托盘 → 设置 → 填 API Key'; return }
     if ($script:AiBusy) { return }
     $script:IslAiBox.Text = ''
@@ -834,6 +898,10 @@ function Toggle-WdFocus {
 }
 
 function Invoke-WdOptimizeAction {
+    if ((Get-Command Test-WdOptimizeEnabled -ErrorAction SilentlyContinue) -and -not (Test-WdOptimizeEnabled)) {
+        Show-WdToast '系统优化服务已禁用：设置 → 系统优化 → 启用' 3200
+        return
+    }
     try {
         if ($script:IslForm -and -not $script:IslForm.IsDisposed) { $script:IslForm.Cursor = [System.Windows.Forms.Cursors]::WaitCursor }
         $r = Invoke-WdOptimize
@@ -915,6 +983,20 @@ function Start-WdDeferredSettings {
     } catch { Open-WdSettings }
 }
 
+function Activate-WdIslandFromCover {
+    # 被遮挡的半透明被动状态下，按住 Alt 单击：立即恢复不透明并在鼠标离开前保持可用
+    $script:IslAltActive = $true
+    $script:IslPassiveCovered = $false
+    $script:IslDimTarget = 255
+    $script:IslDimDirty = $false
+    try {
+        if ($script:IslForm -and -not $script:IslForm.IsDisposed) {
+            [WdNative]::SetKeyedAlpha($script:IslForm.Handle, [byte]255)
+            $script:IslLayered = $false
+        }
+    } catch { }
+}
+
 function Invoke-WdIslandClick {
     param([int]$X, [int]$Y)
     $hit = Get-WdHit $X $Y
@@ -975,7 +1057,10 @@ function Invoke-WdIslandClick {
             'focus'        { Toggle-WdFocus }
             'settings'     { Set-WdIslandState (Get-WdIdleState); Start-WdDeferredSettings }
             'update'       { Invoke-WdUpdateAction }
-            'otp'          { Set-WdIslandState 'otp' }
+            'otp'          {
+                if ([bool]$script:WdCfg.otp.enabled) { Set-WdIslandState 'otp' }
+                else { Show-WdToast '验证码助手已禁用：设置 → 验证码 → 启用' 3000 }
+            }
             'notify'       { Set-WdIslandState 'notify' }
             'collapse'     { Set-WdIslandState (Get-WdIdleState) }
             'media_prev'   { Send-WdMediaCommand 'previous' }
@@ -1159,7 +1244,7 @@ function Get-WdIslandVisualSig {
     try { if ($script:IslMediaCol -and $script:IslMediaCol -ne [System.Drawing.Color]::Empty) { $colSig = [string]$script:IslMediaCol.ToArgb() } } catch { }
     $showSec = $false
     try { $showSec = [bool]$script:WdCfg.island.showSeconds } catch { }
-    return ('{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14}|{15}|{16}|{17}' -f $script:IslState, [int]($script:IslCur.W * 4), [int]($script:IslCur.H * 4), $script:IslTime, $script:IslHover, [int]$script:IslCompactAlt, $snapSig, $mediaSig, $foc, $ai, $script:IslToast, [int]$script:IslGameMode, $otpSig, $devSig, $ntfSig, $colSig, [int]$script:IslShotMode, ([int]$showSec -bor ([int]$script:WdThemeIsLight -shl 1)))
+    return ('{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14}|{15}|{16}|{17}|{18}|{19}' -f $script:IslState, [int]($script:IslCur.W * 4), [int]($script:IslCur.H * 4), $script:IslTime, $script:IslHover, [int]$script:IslCompactAlt, $snapSig, $mediaSig, $foc, $ai, $script:IslToast, [int]$script:IslGameMode, $otpSig, $devSig, $ntfSig, $colSig, [int]$script:IslShotMode, ([int]$showSec -bor ([int]$script:WdThemeIsLight -shl 1)), [int](Test-WdIslandMiniMode), [int]$script:IslAltActive)
 }
 
 function Update-WdFullscreenMode {
@@ -1395,19 +1480,40 @@ function Update-WdIsland {
         # 检测逻辑在 Update-WdFullscreenMode 里，灵动岛关闭时主循环仍会调用它，所以小组件和底部窗口照样避让
         if (Update-WdFullscreenMode) { $redraw = $true }
 
-        # 智能半透明：收起态胶囊被其他程序窗口压住、且鼠标不在胶囊上时自动变半透明，鼠标移上来立刻恢复
+        # 智能半透明：收起态胶囊被其他程序窗口压住时自动变半透明
+        # 未勾选 Alt 模式：鼠标移上来立刻恢复不透明并可正常点击；
+        # 勾选 Alt 模式（altClickWhenCovered）：被压住时始终半透明、不响应悬停/点击，只有按住 Alt 单击才激活为可用
+        $altCover = Test-WdIslandAltCover
         if ([bool]$script:WdCfg.island.smartFade -and ($script:IslState -eq 'compact' -or $script:IslState -eq 'focus')) {
             if (($now - $script:IslLastCoverCheck).TotalMilliseconds -ge 320) {
                 $script:IslLastCoverCheck = $now
                 $tgt = 255
+                $covered = $false
+                $cursorIn = $false
                 try {
-                    # 窗口固定为最大尺寸，遮挡判定必须用当前视觉矩形（Region 内真正可见的部分）
+                    # 窗口固定为最大尺寸，遮挡判定必须用当前视觉矩形（真正可见的部分）
                     $vr = New-Object System.Drawing.Rectangle(
                         ($f.Left + [int]$script:IslOffX), ($f.Top + [int]$script:IslOffY),
                         [int][Math]::Round($script:IslCur.W * $script:WdScale),
                         [int][Math]::Round($script:IslCur.H * $script:WdScale))
                     $cursorIn = $vr.Contains([System.Windows.Forms.Cursor]::Position)
-                    if (-not $cursorIn) {
+                    if ($altCover) {
+                        # Alt 模式：遮挡判定与鼠标位置无关；Alt 单击激活后（鼠标在胶囊上）保持不透明
+                        $b = $vr
+                        $covered = [WdNative]::IsCoveredByOtherApp($b.Left, $b.Top, $b.Right, $b.Bottom, [uint32]$PID)
+                        if ($covered) {
+                            if ($script:IslAltActive -and $cursorIn) {
+                                $tgt = 255
+                            } else {
+                                if (-not $cursorIn) { $script:IslAltActive = $false }
+                                $tgt = [int]$script:WdCfg.island.fadeAlpha
+                                if ($tgt -lt 60) { $tgt = 60 }
+                                if ($tgt -gt 245) { $tgt = 245 }
+                            }
+                        } else {
+                            $script:IslAltActive = $false
+                        }
+                    } elseif (-not $cursorIn) {
                         $b = $vr
                         $covered = [WdNative]::IsCoveredByOtherApp($b.Left, $b.Top, $b.Right, $b.Bottom, [uint32]$PID)
                         if ($covered) {
@@ -1417,11 +1523,16 @@ function Update-WdIsland {
                         }
                     }
                 } catch { }
+                $script:IslPassiveCovered = [bool]($altCover -and $covered -and ($tgt -lt 255) -and -not ($script:IslAltActive -and $cursorIn))
                 if ($tgt -ne $script:IslDimTarget) { $script:IslDimTarget = $tgt; $script:IslDimDirty = $true }
             }
-        } elseif ($script:IslDimTarget -ne 255) {
-            $script:IslDimTarget = 255
-            $script:IslDimDirty = $true
+        } else {
+            $script:IslPassiveCovered = $false
+            $script:IslAltActive = $false
+            if ($script:IslDimTarget -ne 255) {
+                $script:IslDimTarget = 255
+                $script:IslDimDirty = $true
+            }
         }
         if ($script:IslDimDirty) {
             $script:IslDimDirty = $false
@@ -1446,7 +1557,7 @@ function Update-WdIsland {
         }
 
         # 智能加速（可选，默认关闭）
-        if ([bool]$script:WdCfg.optimize.autoMemory -and ($now - $script:IslLastAutoMemCheck).TotalSeconds -ge 5) {
+        if ([bool]$script:WdCfg.optimize.autoMemory -and (Test-WdOptimizeEnabled) -and ($now - $script:IslLastAutoMemCheck).TotalSeconds -ge 5) {
             $script:IslLastAutoMemCheck = $now
             if (Test-WdAutoMemDue $script:IslSnap) { Invoke-WdAutoMem }
         }
@@ -1572,13 +1683,20 @@ function Start-WdIsland {
     $f.Add_MouseMove({
         param($s, $e)
         try {
+            # 被遮挡的被动半透明态：不响应悬停（不恢复不透明、不高亮按钮）
+            if ($script:IslPassiveCovered) {
+                if ($script:IslHover -ne '') { $script:IslHover = ''; $s.Invalidate() }
+                return
+            }
             $hit = Get-WdHit ($e.X - [int]$script:IslOffX) ($e.Y - [int]$script:IslOffY)
             if ($hit -ne $script:IslHover) { $script:IslHover = $hit; $s.Invalidate() }
-            # 鼠标移到半透明的胶囊上：立刻恢复不透明
-            if ($script:IslLayered -and $script:IslDimTarget -lt 255) {
-                $script:IslDimTarget = 255
-                $script:IslDimDirty = $false
-                try { [WdNative]::SetKeyedAlpha($s.Handle, [byte]255) } catch { }
+            # 鼠标移到半透明的胶囊上：立刻恢复不透明（勾选 Alt 模式时不自动恢复，必须 Alt 单击）
+            if (-not (Test-WdIslandAltCover)) {
+                if ($script:IslLayered -and $script:IslDimTarget -lt 255) {
+                    $script:IslDimTarget = 255
+                    $script:IslDimDirty = $false
+                    try { [WdNative]::SetKeyedAlpha($s.Handle, [byte]255) } catch { }
+                }
             }
         } catch { }
     })
@@ -1586,14 +1704,28 @@ function Start-WdIsland {
         param($s, $e)
         try {
             if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Left) { return }
+            # Alt 模式：被遮挡的半透明状态下，未按 Alt 的点击一律忽略；按住 Alt 单击 → 激活为可用
+            if ($script:IslPassiveCovered -and (Test-WdIslandAltCover)) {
+                $altDown = $false
+                try {
+                    if ((Initialize-WdNative) -and ('WdNative' -as [type])) { $altDown = ((([int][WdNative]::GetAsyncKeyState(0x12)) -band 0x8000) -ne 0) }
+                } catch { }
+                if (-not $altDown) { $altDown = (([System.Windows.Forms.Control]::ModifierKeys -band [System.Windows.Forms.Keys]::Alt) -ne 0) }
+                if (-not $altDown) { return }
+                Activate-WdIslandFromCover
+            }
             Invoke-WdIslandClick ($e.X - [int]$script:IslOffX) ($e.Y - [int]$script:IslOffY)
         } catch { Write-WdLog ("click: " + $_.Exception.Message) }
     })
 
     $script:IslForm = $f
-    $script:IslCur = @{ W = 306.0; H = 44.0 }
-    $script:IslTarget = @{ W = 306.0; H = 44.0 }
+    $initW = 306.0; $initH = 44.0
+    if (Test-WdIslandMiniMode) { $initW = $script:IslWMini; $initH = $script:IslHMini }
+    $script:IslCur = @{ W = $initW; H = $initH }
+    $script:IslTarget = @{ W = $initW; H = $initH }
     $script:IslState = 'compact'
+    $script:IslPassiveCovered = $false
+    $script:IslAltActive = $false
     $script:IslHiddenFs = $false
     $script:IslGameMode = $false
     $script:IslShotMode = $false
@@ -1654,6 +1786,8 @@ function Stop-WdIsland {
     $script:IslDimTarget = 255
     $script:IslLayered = $false
     $script:IslDimDirty = $false
+    $script:IslPassiveCovered = $false
+    $script:IslAltActive = $false
     $script:IslLastGeoKey = ''
     $script:IslLastSig = ''
     $script:IslLastClipCheck = $null

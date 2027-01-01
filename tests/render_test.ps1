@@ -175,6 +175,18 @@ Render-State 'notify' 480 258 'island_notify_empty.png'
 Render-State 'notify' 480 258 'island_notify.png'
 Clear-WdNotifyItems
 
+# 小灵动岛（空闲小胶囊 / 播放时音乐胶囊）
+$savedIslandMode = [string]$script:WdCfg.island.mode
+$script:WdCfg.island.mode = 'mini'
+Reset-WdMediaState
+$script:IslCompactAlt = $false
+Render-State 'compact' 120 32 'island_mini.png'
+$script:WdMedia.Active = $true; $script:WdMedia.Playing = $true
+$script:WdMedia.Title = '一路向北'; $script:WdMedia.Artist = '周杰伦'
+Render-State 'compact' 330 44 'island_mini_media.png'
+Reset-WdMediaState
+$script:WdCfg.island.mode = $savedIslandMode
+
 # 收起态：设备状态图标条 + 铃铛 + 时间到秒
 $script:WdCfg.island.showSeconds = $true
 $script:IslTime = '22:31:05'
