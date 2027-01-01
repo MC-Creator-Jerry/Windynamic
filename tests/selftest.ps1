@@ -417,9 +417,10 @@ $script:WdCfg = $switchSaved
 # --- 灵动岛帧渲染：UpdateLayeredWindow 逐像素透明（不再用色键 / Region / WM_PAINT 闪烁路径）---
 [void](Initialize-WdNative)
 Check 'native layered frame api present' (('WdNative' -as [type]) -ne $null -and ([WdNative].GetMethod('PushLayeredFrame') -ne $null) -and ([WdNative].GetMethod('UpdateLayeredWindow') -ne $null))
+Check 'native dib frame api present' (('WdNative' -as [type]) -ne $null -and ([WdNative].GetMethod('EnsureDib') -ne $null) -and ([WdNative].GetMethod('CopyToDib') -ne $null) -and ([WdNative].GetMethod('PushLayeredDib') -ne $null) -and ([WdNative].GetMethod('DestroyDib') -ne $null))
 Check 'island frame renderer defined' ((Get-Command Update-WdIslandFrame -ErrorAction SilentlyContinue) -ne $null)
 $islandSrc = [string](Get-Content -Raw -LiteralPath (Join-Path $script:WdRoot 'modules\wd-island.ps1'))
-Check 'island uses layered frame not colorkey' ($islandSrc -notmatch 'SetKeyedAlpha' -and $islandSrc -notmatch 'SetRoundRegion' -and $islandSrc -notmatch 'Add_Paint' -and $islandSrc -match 'PushLayeredFrame' -and $islandSrc -match 'Format32bppPArgb')
+Check 'island uses layered frame not colorkey' ($islandSrc -notmatch 'SetKeyedAlpha' -and $islandSrc -notmatch 'SetRoundRegion' -and $islandSrc -notmatch 'Add_Paint' -and $islandSrc -match 'PushLayeredDib' -and $islandSrc -notmatch 'GetHdc\(\)' -and $islandSrc -match 'Format32bppPArgb')
 Check 'island ai input hosted separately' ($islandSrc -match 'IslAiHost' -and $islandSrc -notmatch '\$f\.Controls\.Add\(\$tb\)')
 
 Write-Host ("SELFTEST_RESULT pass={0} fail={1}" -f $script:SelftestPass, $script:SelftestFail)

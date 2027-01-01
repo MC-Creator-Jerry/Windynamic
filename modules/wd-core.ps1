@@ -3,7 +3,7 @@
 
 if (-not $script:WdRoot) { $script:WdRoot = Split-Path -Parent $PSScriptRoot }
 
-$script:WdVersion = '2027.0101.1124'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
+$script:WdVersion = '2027.0101.1134'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
 $script:WdLogFile = Join-Path $script:WdRoot 'logs\windynamic.log'
 
 # ---------- logging ----------
@@ -722,6 +722,65 @@ public static class WdNative {
         bf.SourceConstantAlpha = alpha;
         bf.AlphaFormat = 1;        // AC_SRC_ALPHA（位图已是预乘 alpha）
         return UpdateLayeredWindow(hWnd, IntPtr.Zero, ref dst, ref size, hdcSrc, ref src, 0, ref bf, 2); // ULW_ALPHA
+    }
+    // ---- 自有 32bpp 预乘 DIBSection 提交通道 ----
+    // Graphics.GetHdc 拿到的 GDI+ 临时 DC 不保留 alpha（整帧会被判定成全透明），
+    // 所以自己维护一个 32bpp top-down DIBSection + 内存 DC，每帧把位图原始字节 memcpy 进去再 ULW。
+    [StructLayout(LayoutKind.Sequential)] public struct BITMAPINFOHEADER {
+        public uint biSize; public int biWidth; public int biHeight; public ushort biPlanes; public ushort biBitCount;
+        public uint biCompression; public uint biSizeImage; public int biXPelsPerMeter; public int biYPelsPerMeter; public uint biClrUsed; public uint biClrImportant;
+    }
+    [StructLayout(LayoutKind.Sequential)] public struct BITMAPINFO { public BITMAPINFOHEADER bmiHeader; public uint bmiColors; }
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFO pbmi, uint usage, out IntPtr bits, IntPtr hSection, uint offset);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr hdc, IntPtr h);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr h);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr hdc);
+    [DllImport("kernel32.dll")] static extern void RtlMoveMemory(IntPtr dst, IntPtr src, UIntPtr len);
+    static IntPtr _dibDc = IntPtr.Zero, _dibBmp = IntPtr.Zero, _dibOld = IntPtr.Zero, _dibBits = IntPtr.Zero;
+    static int _dibW = 0, _dibH = 0;
+    public static void DestroyDib() {
+        if (_dibDc != IntPtr.Zero) {
+            if (_dibOld != IntPtr.Zero) SelectObject(_dibDc, _dibOld);
+            if (_dibBmp != IntPtr.Zero) DeleteObject(_dibBmp);
+            DeleteDC(_dibDc);
+        }
+        _dibDc = IntPtr.Zero; _dibBmp = IntPtr.Zero; _dibOld = IntPtr.Zero; _dibBits = IntPtr.Zero; _dibW = 0; _dibH = 0;
+    }
+    public static bool EnsureDib(int w, int h) {
+        if (w <= 0 || h <= 0) return false;
+        if (_dibDc != IntPtr.Zero && _dibW == w && _dibH == h) return true;
+        DestroyDib();
+        IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
+        if (dc == IntPtr.Zero) return false;
+        BITMAPINFO bi = new BITMAPINFO();
+        bi.bmiHeader.biSize = (uint)Marshal.SizeOf(typeof(BITMAPINFOHEADER));
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;   // top-down
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = 0;
+        IntPtr bits;
+        IntPtr hb = CreateDIBSection(dc, ref bi, 0, out bits, IntPtr.Zero, 0);
+        if (hb == IntPtr.Zero) { DeleteDC(dc); return false; }
+        IntPtr old = SelectObject(dc, hb);
+        _dibDc = dc; _dibBmp = hb; _dibOld = old; _dibBits = bits; _dibW = w; _dibH = h;
+        return true;
+    }
+    public static void CopyToDib(IntPtr srcBits, int bytes) {
+        if (_dibBits == IntPtr.Zero || srcBits == IntPtr.Zero || bytes <= 0) return;
+        long cap = (long)_dibW * (long)_dibH * 4L;
+        if ((long)bytes > cap) bytes = (int)cap;
+        RtlMoveMemory(_dibBits, srcBits, (UIntPtr)(uint)bytes);
+    }
+    public static bool PushLayeredDib(IntPtr hWnd, int x, int y, int w, int h, byte alpha) {
+        if (hWnd == IntPtr.Zero || _dibDc == IntPtr.Zero || _dibW != w || _dibH != h) return false;
+        POINT dst = new POINT(); dst.X = x; dst.Y = y;
+        SIZE size = new SIZE(); size.cx = w; size.cy = h;
+        POINT src = new POINT(); src.X = 0; src.Y = 0;
+        BLENDFUNCTION bf = new BLENDFUNCTION();
+        bf.BlendOp = 0; bf.BlendFlags = 0; bf.SourceConstantAlpha = alpha; bf.AlphaFormat = 1;
+        return UpdateLayeredWindow(hWnd, IntPtr.Zero, ref dst, ref size, _dibDc, ref src, 0, ref bf, 2);
     }
     // TextBox 占位提示
     public static void SetCueBanner(IntPtr hWnd, string text) {

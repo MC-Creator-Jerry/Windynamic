@@ -215,3 +215,12 @@
 4. `Get-WdIslandVisualRect`：面板 / AI 自动收起判断鼠标是否在岛上改用真实可见矩形，修复固定窗口后误用整窗 Bounds 的问题。
 
 验证：lint OK；SelfTest 180/180；渲染 24 张；离屏实窗验证 UpdateLayeredWindow 提交成功、形状外 alpha=0 / 形状内 alpha=255。
+
+---
+
+## 十三、2027-01-01 第十三轮（版本 2027.0101.1134）：灵动岛不显示修复（ULW 不能喂 GDI+ GetHdc 的 DC）
+
+症状：上一版 UpdateLayeredWindow 返回 True、帧在提交，但灵动岛完全不可见。
+根因：`Graphics.GetHdc()` 的临时 DC 不保留 per-pixel alpha（alpha 全 0），ULW 把整窗判成全透明。
+修复：`WdNative` 自带 32bpp 预乘 DIBSection（EnsureDib / CopyToDib / PushLayeredDib / DestroyDib），每帧 LockBits 原始字节 memcpy 进 DIB 再 ULW；不再调用 GetHdc。
+验证：lint OK；SelfTest 181/181；同屏截图证明新通道真实可见。

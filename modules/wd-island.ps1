@@ -251,13 +251,25 @@ function Update-WdIslandFrame {
         $alpha = [int]$script:IslDimTarget
         if ($alpha -lt 0) { $alpha = 0 }
         if ($alpha -gt 255) { $alpha = 255 }
-        $hdc = [IntPtr]::Zero
+        # 不能用 Graphics.GetHdc 提交：GDI+ 的临时 DC 会丢掉 alpha，整帧被判成全透明（窗口就「消失」了）。
+        # 改为把位图原始预乘字节 memcpy 进自有 32bpp DIBSection，再用它的内存 DC 调 UpdateLayeredWindow。
         try {
-            $hdc = $g.GetHdc()
-            $ok = [WdNative]::PushLayeredFrame($h, $hdc, $f.Left, $f.Top, $cw, $ch, [byte]$alpha)
-            if ($ok) { $script:IslFrames++ }
+            $g.Flush()
+            $rect = New-Object System.Drawing.Rectangle(0, 0, $cw, $ch)
+            $bd = $script:IslBuf.LockBits($rect, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, [System.Drawing.Imaging.PixelFormat]::Format32bppPArgb)
+            try {
+                if ([WdNative]::EnsureDib($cw, $ch)) {
+                    $bytes = $bd.Stride * $ch
+                    [WdNative]::CopyToDib($bd.Scan0, $bytes)
+                    if ($bd.Stride -ne ($cw * 4)) {
+                        Write-WdLog ("ulw: unexpected stride $($bd.Stride) for width $cw")
+                    }
+                    $ok = [WdNative]::PushLayeredDib($h, $f.Left, $f.Top, $cw, $ch, [byte]$alpha)
+                    if ($ok) { $script:IslFrames++ }
+                    else { Write-WdLog ("ulw push failed: err=" + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()) }
+                }
+            } finally { $script:IslBuf.UnlockBits($bd) }
         } catch { Write-WdLog ("ulw: " + $_.Exception.Message) }
-        finally { if ($hdc -ne [IntPtr]::Zero) { try { $g.ReleaseHdc($hdc) } catch { } } }
         $script:IslLayered = ($alpha -lt 255)
     } catch { Write-WdLog ("frame: " + $_.Exception.Message) }
 }
@@ -1846,6 +1858,7 @@ function Stop-WdIsland {
     try { if ($script:IslBufG) { $script:IslBufG.Dispose() } } catch { }
     try { if ($script:IslBuf) { $script:IslBuf.Dispose() } } catch { }
     $script:IslBufG = $null; $script:IslBuf = $null; $script:IslBufW = 0; $script:IslBufH = 0
+    try { if ((Initialize-WdNative) -and ('WdNative' -as [type])) { [WdNative]::DestroyDib() } } catch { }
 }
 
 function Show-WdIslandPanel {

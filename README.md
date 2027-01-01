@@ -2,7 +2,7 @@
 
 Windows 桌面小工具（PowerShell + WinForms 单进程，零第三方依赖）：灵动岛 + 桌面小组件 + 系统优化 + AI 助手（可操作电脑 + 看屏）+ 自动更新。
 
-首次发布：2026-12-31 ｜ 版本 `2027.0101.1124` ｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
+首次发布：2026-12-31 ｜ 版本 `2027.0101.1134` ｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
 
 > ⚠ **ARM64 版本说明**：`Windynamic-arm64.zip` 是面向 Windows on ARM 的实验性构建，**未在真实 ARM64 设备上完成实机测试**，使用后果需自行承担（详见下文「ARM64 版本」）。
 
@@ -121,7 +121,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Windynamic.ps1 -SmokeTest   
 - 无多屏定位 UI（灵动岛固定在主屏，小组件仅做越界拉回）。
 - ARM64 版本未实机测试。
 
-## 本次迭代（2027.0101.1124）：动画闪烁彻底根治（UpdateLayeredWindow 逐像素透明整帧提交）
+## 本次修复（2027.0101.1134）：灵动岛不显示（GetHdc 丢 alpha → 改自有 DIB 提交）
+
+上一版把渲染换成 `UpdateLayeredWindow` 后，`UpdateLayeredWindow` 返回成功、帧计数也在涨，但灵动岛上屏完全透明（窗口 Visible=True，屏幕上看不到）。
+
+**根因**：`Update-WdIslandFrame` 用 `Graphics.GetHdc()` 拿 GDI+ 的临时 DC 作为 `hdcSrc` 提交。GDI+ 的 `GetHdc` 返回的是内部临时表面，**不保留 per-pixel alpha**（alpha 字节全 0）；`UpdateLayeredWindow` 拿到全 0 alpha 位图就整窗透明，于是窗口「在」但不可见。离屏自检只读托管位图（ReleaseHdc 后 GDI+ 已把 alpha 补回），所以没抓到。
+
+**修复**：
+- 原生 `WdNative` 增加自有 32bpp 预乘 DIBSection 通道：`EnsureDib(w,h)`（CreateDIBSection top-down + 内存 DC，尺寸不变时复用）、`CopyToDib(srcBits,bytes)`（RtlMoveMemory 整块 memcpy）、`PushLayeredDib(hwnd,x,y,w,h,alpha)`（用自有内存 DC 调 UpdateLayeredWindow）、`DestroyDib()`（停止时释放）。
+- `Update-WdIslandFrame` 改为：`Flush` → `LockBits(Format32bppPArgb)` → 把原始预乘字节 memcpy 进 DIB → `PushLayeredDib` → `UnlockBits`。不用 `GetHdc/ReleaseHdc`。
+- 自测断言更新：新增 DIB 原生方法存在；灵动岛源码必须用 `PushLayeredDib` 且不得出现 `GetHdc()`。
+
+**验证**：lint 通过；`-SelfTest` 181/181；离屏实窗验证（三种窗口同屏截图比对）：旧 `GetHdc + PushLayeredFrame` 的 ULW 窗口不可见，新 DIB 通道窗口按预期位置显示纯蓝（bbox 150..509 × 150..284，正好 240×90 × 1.5 DPI）。
+
 
 1. **根因**：上一版色键分层窗口仍依赖 `WM_PAINT` 重绘整窗 + `LWA_COLORKEY`；动画每帧要经过 `WM_SETREDRAW`、`RedrawWindow(RDW_ERASE)` 与 DWM 色键扫描，帧与帧之间会出现透明/半成品中间态，看起来一直在闪。
 2. **新渲染管线** `Update-WdIslandFrame`：
