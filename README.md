@@ -2,7 +2,7 @@
 
 Windows 桌面小工具（PowerShell + WinForms 单进程，零第三方依赖）：灵动岛 + 桌面小组件 + 系统优化 + AI 助手（可操作电脑 + 看屏）+ 自动更新。
 
-首次发布：2026-12-31 ｜ 版本 `2027.0101.1115` ｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
+首次发布：2026-12-31 ｜ 版本 `2027.0101.1124` ｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
 
 > ⚠ **ARM64 版本说明**：`Windynamic-arm64.zip` 是面向 Windows on ARM 的实验性构建，**未在真实 ARM64 设备上完成实机测试**，使用后果需自行承担（详见下文「ARM64 版本」）。
 
@@ -121,7 +121,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Windynamic.ps1 -SmokeTest   
 - 无多屏定位 UI（灵动岛固定在主屏，小组件仅做越界拉回）。
 - ARM64 版本未实机测试。
 
-## 本次迭代（2027.0101.1115）：小灵动岛模式 + Alt 遮挡单击 + 设置各页签首项为启用服务
+## 本次迭代（2027.0101.1124）：动画闪烁彻底根治（UpdateLayeredWindow 逐像素透明整帧提交）
+
+1. **根因**：上一版色键分层窗口仍依赖 `WM_PAINT` 重绘整窗 + `LWA_COLORKEY`；动画每帧要经过 `WM_SETREDRAW`、`RedrawWindow(RDW_ERASE)` 与 DWM 色键扫描，帧与帧之间会出现透明/半成品中间态，看起来一直在闪。
+2. **新渲染管线** `Update-WdIslandFrame`：
+   - 窗口固定 640×402（×DPI），内存中维护一张 `Format32bppPArgb` 预乘 ARGB 离屏位图；
+   - 每帧：清成全透明 → 平移/缩放到视觉块 → `Draw-WdIsland` → 圆角遮罩把形状外 `SourceCopy` 清成全透明 → `GetHdc` → `[WdNative]::PushLayeredFrame`（`UpdateLayeredWindow` + `ULW_ALPHA`，`SourceConstantAlpha` = 当前透明度）整帧原子提交给 DWM；
+   - 全程不触发 `WM_PAINT`、不擦背景、不用色键、不用 `SetWindowRgn`、不改窗口尺寸/位置、不用 `BeginUpdate/EndUpdate/RedrawWindow`；
+   - 动画 33ms/帧（游戏/截图 12ms）每帧提交一帧完整画面，DWM 原子替换 → 不闪；圆角与胶囊边缘是真正的逐像素抗锯齿（没有品红边）。
+3. **半透明**：智能半透明与 Alt 激活恢复不透明直接改 `IslDimTarget` 并提交整帧（`SourceConstantAlpha`）。
+4. **AI 输入框**：`UpdateLayeredWindow` 窗口不显示子控件，AI 输入框改由独立宿主小窗 `IslAiHost` 承载（AI 状态跟随输入槽定位显示、离开 AI 状态隐藏、归属灵动岛窗口保证层级），Enter 发送 / 焦点 / 禁用逻辑不变。
+5. **顺带修复**：`Get-WdIslandVisualRect` —— 面板 / AI 自动收起判断鼠标是否还在岛上改用真实可见矩形（固定窗口后误用整窗 `Bounds`，鼠标在 640×402 空白区也会被当成悬停）。
+6. **验证**：lint 通过；`-SelfTest` 180/180（+4：原生 `PushLayeredFrame`/`UpdateLayeredWindow` 存在、`Update-WdIslandFrame` 存在、灵动岛源码不再含色键/Region/`Add_Paint`、AI 输入框独立宿主）；离屏渲染 24 张不变；离屏实窗驱动 `Update-WdIslandFrame`：面板帧 / 胶囊帧提交均成功，形状外 alpha=0、形状内 alpha=255。
+
+## 历史迭代（2027.0101.1115）：小灵动岛模式 + Alt 遮挡单击 + 设置各页签首项为启用服务
 
 1. **小灵动岛模式**：设置 → 外观与行为 → 灵动岛模式选「小灵动岛」（`island.mode = 'mini'`）。空闲时只剩 120×32 的迷你胶囊（居中呼吸点，有未读消息时右上角小红点），**不显示时间、CPU/内存、设备图标与铃铛**；`Test-WdMediaActive` 为真（播放媒体）时自动展开成 330×44 音乐胶囊（歌名 + 播放/暂停），来消息照常弹 toast；点胶囊仍可展开完整面板，面板 / AI / 验证码 / 消息等非收起态尺寸不变。游戏 / 全屏时也保持迷你胶囊，不再显示时间。
 2. **被遮挡时按住 Alt 单击才使用**：新增 `island.altClickWhenCovered`（默认开，设置 → 外观与行为有勾选框）。开启后：胶囊被其他窗口压住 → 无论鼠标是否悬停都保持半透明（`fadeAlpha`），MouseMove 不再恢复不透明、也不高亮按钮，未按 Alt 的点击直接忽略；按住 Alt 单击 → `Activate-WdIslandFromCover` 立即恢复不透明并执行正常点击（打开面板 / 切歌等），鼠标离开后恢复半透明被动态。关闭时保持原来的「被压住且鼠标不在上面 → 半透明，鼠标移上去立刻恢复」。非收起态（面板 / AI / toast…）进入时立刻恢复不透明并清掉被动标记。

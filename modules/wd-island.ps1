@@ -55,13 +55,11 @@ $script:IslHPanelBase = 258.0
 $script:IslHPanelMedia = 288.0
 $script:IslWAi = 480.0
 $script:IslHAi = 402.0
-# 固定窗口尺寸（所有状态的最大值；动画只重绘 + 色键透明，不 resize 窗口、不改 Region）
+# 固定窗口尺寸（所有状态的最大值；动画只重绘 + 逐像素透明（UpdateLayeredWindow），不 resize 窗口、不改 Region）
 $script:IslWinWMax = 640.0   # toast 最宽 640
 $script:IslWinHMax = 402.0   # AI 面板最高 402
 $script:IslLastGeoKey = ''
-# 色键透明色纯品红 RGB(255,0,255)：与原生 WdNative.IslandKeyColor(COLORREF 0x00FF00FF) 一致
-$script:WdIslandKeyColor = [System.Drawing.Color]::FromArgb(255, 255, 0, 255)
-# 当前可见形状矩形（像素坐标，Apply-WdIslandGeometry 更新，Paint 用来涂色键遮罩）
+# 当前可见形状矩形（像素坐标，Apply-WdIslandGeometry 更新，合成帧时用来把形状外清零为全透明）
 $script:IslMaskX = 0
 $script:IslMaskY = 0
 $script:IslMaskW = 0
@@ -72,6 +70,8 @@ $script:IslBufW = 0
 $script:IslBufH = 0
 $script:IslBufG = $null
 $script:IslLastSig = ''
+$script:IslFrames = 0                  # 已提交给 DWM 的帧数（诊断/自测用）
+$script:IslAiHost = $null             # AI 输入框独立宿主窗（分层窗口里子控件不显示，输入框单独开窗跟随）
 
 # ---------- 模式开关 ----------
 function Test-WdIslandMiniMode {
@@ -160,36 +160,106 @@ function Apply-WdIslandGeometry {
         return
     }
     $script:IslLastGeoKey = $key
-    $h = $f.Handle
-    if ($h -ne [IntPtr]::Zero) { [void][WdNative]::BeginUpdate($h) }
     try {
-        # 窗口矩形固定为最大态（640×402+缩放），只有位置/尺寸真的变了才动 SetBounds
+        # 窗口矩形固定为最大态（640×402+缩放），只有位置/尺寸真的变了才动窗口（切顶部/底部、游戏模式吸顶）
         $cur = $f.Bounds
         if ($cur.X -ne $w.X -or $cur.Y -ne $w.Y -or $cur.Width -ne $w.W -or $cur.Height -ne $w.H) {
             $f.SetBounds($w.X, $w.Y, $w.W, $w.H)
         }
         Update-WdIslandChildren
-    } finally {
-        if ($h -ne [IntPtr]::Zero) { [WdNative]::EndUpdate($h) }
-    }
+    } catch { }
 }
 
 function Update-WdIslandChildren {
     $f = $script:IslForm
     if (-not $f -or $f.IsDisposed) { return }
+    $hf = $script:IslAiHost
     $tb = $script:IslAiBox
-    if (-not $tb) { return }
+    if (-not $tb -or -not $hf) { return }
     if ($script:IslState -eq 'ai') {
         $s = $script:WdScale
-        $w = $script:IslCur.W
-        $h = $script:IslCur.H
-        $tb.Visible = $true
-        # 与自绘输入槽对齐：槽 (22, H-98, W-124, 42)，文本内边距 12 / 6；窗口固定尺寸后需加视觉块偏移
-        $tb.SetBounds([int]((34 * $s) + $script:IslOffX), [int]((($h - 92) * $s) + $script:IslOffY), [int](($w - 44 - 70 - 10 - 24) * $s), [int](30 * $s))
-        $tb.BringToFront()
+        $W = $script:IslCur.W
+        $H = $script:IslCur.H
+        # 与自绘输入槽对齐：槽 (22, H-98, W-124, 42)，文本框内缩 12 / 6；(34, H-92, W-148, 30) 逻辑像素
+        $lx = 34.0; $ly = $H - 92.0; $lw = $W - 148.0; $lh = 30.0
+        if ($lw -lt 40.0) { $lw = 40.0 }
+        $px = $f.Left + [int]$script:IslOffX + [int][Math]::Round($lx * $s)
+        $py = $f.Top + [int]$script:IslOffY + [int][Math]::Round($ly * $s)
+        $pw = [int][Math]::Round($lw * $s)
+        $ph = [int][Math]::Max(16, [Math]::Round($lh * $s))
+        try {
+            if (-not $hf.Visible) {
+                $hf.SetBounds($px, $py, $pw, $ph)
+                $hf.Show()
+            } elseif ($hf.Left -ne $px -or $hf.Top -ne $py -or $hf.Width -ne $pw -or $hf.Height -ne $ph) {
+                $hf.SetBounds($px, $py, $pw, $ph)
+            }
+        } catch { }
     } else {
-        $tb.Visible = $false
+        if ($hf.Visible) { try { $hf.Hide() } catch { } }
     }
+}
+
+function Update-WdIslandFrame {
+    # 合成一帧（预乘 ARGB 离屏位图）并用 UpdateLayeredWindow 整帧原子提交给 DWM。
+    # 不走 WM_PAINT / 擦背景 / 色键扫描 / SetWindowRgn，动画每一帧都是完整画面一次性替换 → 不闪。
+    $f = $script:IslForm
+    if (-not $f -or $f.IsDisposed) { return }
+    if (-not (Initialize-WdNative)) { return }
+    if (-not ('WdNative' -as [type])) { return }
+    $h = $f.Handle
+    if ($h -eq [IntPtr]::Zero) { return }
+    $cw = $f.ClientSize.Width
+    $ch = $f.ClientSize.Height
+    if ($cw -le 0 -or $ch -le 0) { return }
+    if (-not $script:IslBuf -or $script:IslBufW -ne $cw -or $script:IslBufH -ne $ch -or -not $script:IslBufG) {
+        if ($script:IslBufG) { try { $script:IslBufG.Dispose() } catch { } }
+        if ($script:IslBuf) { try { $script:IslBuf.Dispose() } catch { } }
+        $script:IslBuf = New-Object System.Drawing.Bitmap($cw, $ch, [System.Drawing.Imaging.PixelFormat]::Format32bppPArgb)
+        $script:IslBufG = [System.Drawing.Graphics]::FromImage($script:IslBuf)
+        $script:IslBufW = $cw
+        $script:IslBufH = $ch
+    }
+    $g = $script:IslBufG
+    try {
+        $g.ResetClip()
+        $g.ResetTransform()
+        $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceOver
+        $g.Clear([System.Drawing.Color]::FromArgb(0, 0, 0, 0))
+        $g.ScaleTransform([single]$script:WdScale, [single]$script:WdScale)
+        # 视觉块在固定窗口内的偏移（动画不 resize 窗口，只平移内容）
+        $g.TranslateTransform([single]($script:IslOffX / $script:WdScale), [single]($script:IslOffY / $script:WdScale))
+        try { Draw-WdIsland $g ([single]$script:IslCur.W) ([single]$script:IslCur.H) } catch { Write-WdLog ("draw: " + $_.Exception.Message) }
+        # 形状之外清零为全透明（圆角/胶囊外的溢出像素一律不可见）
+        $g.ResetTransform()
+        $mp = $null; $mr = $null; $kb = $null
+        try {
+            $mp = New-WdRoundRectPath ([single]$script:IslMaskX) ([single]$script:IslMaskY) ([single]$script:IslMaskW) ([single]$script:IslMaskH) ([single]$script:IslMaskR)
+            $mr = New-Object System.Drawing.Region($mp)
+            $mr.Complement((New-Object System.Drawing.Rectangle(0, 0, $cw, $ch)))
+            $g.SetClip($mr, [System.Drawing.Drawing2D.CombineMode]::Replace)
+            $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
+            $kb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(0, 0, 0, 0))
+            $g.FillRectangle($kb, 0, 0, $cw, $ch)
+        } finally {
+            $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceOver
+            $g.ResetClip()
+            if ($kb) { $kb.Dispose() }
+            if ($mr) { $mr.Dispose() }
+            if ($mp) { $mp.Dispose() }
+        }
+        $alpha = [int]$script:IslDimTarget
+        if ($alpha -lt 0) { $alpha = 0 }
+        if ($alpha -gt 255) { $alpha = 255 }
+        $hdc = [IntPtr]::Zero
+        try {
+            $hdc = $g.GetHdc()
+            $ok = [WdNative]::PushLayeredFrame($h, $hdc, $f.Left, $f.Top, $cw, $ch, [byte]$alpha)
+            if ($ok) { $script:IslFrames++ }
+        } catch { Write-WdLog ("ulw: " + $_.Exception.Message) }
+        finally { if ($hdc -ne [IntPtr]::Zero) { try { $g.ReleaseHdc($hdc) } catch { } } }
+        $script:IslLayered = ($alpha -lt 255)
+    } catch { Write-WdLog ("frame: " + $_.Exception.Message) }
 }
 
 function Get-WdIdleState {
@@ -217,6 +287,16 @@ function Get-WdCompactExtraWidth {
     $x += 17 * (Get-WdDevIconList).Count
     try { if ((Get-WdNotifyUnread) -gt 0) { $x += 26 } } catch { }
     return $x
+}
+
+function Get-WdIslandVisualRect {
+    # 当前真正可见（胶囊/面板）的屏幕矩形：窗口固定为最大态，不能用整窗 Bounds 判断鼠标是否还在岛上
+    $f = $script:IslForm
+    if (-not $f -or $f.IsDisposed) { return [System.Drawing.Rectangle]::Empty }
+    return (New-Object System.Drawing.Rectangle(
+        ($f.Left + [int]$script:IslOffX), ($f.Top + [int]$script:IslOffY),
+        [int][Math]::Round($script:IslCur.W * $script:WdScale),
+        [int][Math]::Round($script:IslCur.H * $script:WdScale)))
 }
 
 function Update-WdIslandTarget {
@@ -259,12 +339,11 @@ function Set-WdIslandState {
         if ($script:IslDimTarget -ne 255 -or $script:IslDimDirty) {
             $script:IslDimTarget = 255
             $script:IslDimDirty = $false
-            try { if ($script:IslForm -and -not $script:IslForm.IsDisposed) { [WdNative]::SetKeyedAlpha($script:IslForm.Handle, [byte]255) } } catch { }
         }
     }
     Update-WdIslandChildren
     if ($script:IslTimer) { try { $script:IslTimer.Interval = 33 } catch { } }
-    if ($script:IslForm -and -not $script:IslForm.IsDisposed) { $script:IslForm.Invalidate() }
+    Update-WdIslandFrame
     # AI 屏幕流光：AI 面板 / 底部 AI 窗口可见时柔和显示，思考中提亮
     Update-WdAiGlowMode
 }
@@ -845,7 +924,10 @@ function Enter-WdAiMode {
     }
     Set-WdIslandState 'ai'
     if ($script:IslAiBox) {
-        try { $script:IslForm.Activate(); $script:IslAiBox.Focus() } catch { }
+        try {
+            if ($script:IslAiHost -and -not $script:IslAiHost.IsDisposed) { $script:IslAiHost.Activate() }
+            $script:IslAiBox.Focus()
+        } catch { }
     }
 }
 
@@ -946,10 +1028,10 @@ function Invoke-WdThemeRefresh {
     # 深浅模式切换后：刷新灵动岛 / 小组件 / AI 底部窗口的背景色与内容
     try {
         if ($script:IslForm -and -not $script:IslForm.IsDisposed) {
-            $script:IslForm.BackColor = $script:WdIslandKeyColor
-            $script:IslLastGeoKey = ''
-            Apply-WdIslandGeometry
-            $script:IslForm.Invalidate()
+            $script:IslForm.BackColor = $script:WdTheme.BgBottom
+            if ($script:IslAiBox) { $script:IslAiBox.BackColor = $script:WdTheme.Card; $script:IslAiBox.ForeColor = $script:WdTheme.Text }
+            if ($script:IslAiHost) { try { $script:IslAiHost.BackColor = $script:WdTheme.Card } catch { } }
+            Update-WdIslandFrame
         }
     } catch { }
     try {
@@ -989,12 +1071,8 @@ function Activate-WdIslandFromCover {
     $script:IslPassiveCovered = $false
     $script:IslDimTarget = 255
     $script:IslDimDirty = $false
-    try {
-        if ($script:IslForm -and -not $script:IslForm.IsDisposed) {
-            [WdNative]::SetKeyedAlpha($script:IslForm.Handle, [byte]255)
-            $script:IslLayered = $false
-        }
-    } catch { }
+    $script:IslLayered = $false
+    Update-WdIslandFrame
 }
 
 function Invoke-WdIslandClick {
@@ -1244,7 +1322,7 @@ function Get-WdIslandVisualSig {
     try { if ($script:IslMediaCol -and $script:IslMediaCol -ne [System.Drawing.Color]::Empty) { $colSig = [string]$script:IslMediaCol.ToArgb() } } catch { }
     $showSec = $false
     try { $showSec = [bool]$script:WdCfg.island.showSeconds } catch { }
-    return ('{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14}|{15}|{16}|{17}|{18}|{19}' -f $script:IslState, [int]($script:IslCur.W * 4), [int]($script:IslCur.H * 4), $script:IslTime, $script:IslHover, [int]$script:IslCompactAlt, $snapSig, $mediaSig, $foc, $ai, $script:IslToast, [int]$script:IslGameMode, $otpSig, $devSig, $ntfSig, $colSig, [int]$script:IslShotMode, ([int]$showSec -bor ([int]$script:WdThemeIsLight -shl 1)), [int](Test-WdIslandMiniMode), [int]$script:IslAltActive)
+    return ('{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14}|{15}|{16}|{17}|{18}|{19}|{20}' -f $script:IslState, [int]($script:IslCur.W * 4), [int]($script:IslCur.H * 4), $script:IslTime, $script:IslHover, [int]$script:IslCompactAlt, $snapSig, $mediaSig, $foc, $ai, $script:IslToast, [int]$script:IslGameMode, $otpSig, $devSig, $ntfSig, $colSig, [int]$script:IslShotMode, ([int]$showSec -bor ([int]$script:WdThemeIsLight -shl 1)), [int](Test-WdIslandMiniMode), [int]$script:IslAltActive, [int]$script:IslDimTarget)
 }
 
 function Update-WdFullscreenMode {
@@ -1456,7 +1534,7 @@ function Update-WdIsland {
 
         if ($script:IslState -eq 'panel') {
             $mp = [System.Windows.Forms.Cursor]::Position
-            if ($f.Bounds.Contains($mp)) { $script:IslOutSince = $null }
+            if ((Get-WdIslandVisualRect).Contains($mp)) { $script:IslOutSince = $null }
             else {
                 if ($null -eq $script:IslOutSince) { $script:IslOutSince = $now }
                 elseif (($now - $script:IslOutSince).TotalMilliseconds -gt $script:WdCfg.island.autoCollapseMs) {
@@ -1467,7 +1545,7 @@ function Update-WdIsland {
         } elseif ($script:IslState -eq 'ai') {
             $mp = [System.Windows.Forms.Cursor]::Position
             $typing = ($script:IslAiBox -and $script:IslAiBox.Focused) -or -not [string]::IsNullOrEmpty([string]$script:IslAiBox.Text)
-            if (-not $f.Bounds.Contains($mp) -and -not $typing -and -not $script:AiBusy) {
+            if (-not (Get-WdIslandVisualRect).Contains($mp) -and -not $typing -and -not $script:AiBusy) {
                 if ($null -eq $script:IslOutSince) { $script:IslOutSince = $now }
                 elseif (($now - $script:IslOutSince).TotalMilliseconds -gt 20000) {
                     Set-WdIslandState (Get-WdIdleState)
@@ -1536,10 +1614,8 @@ function Update-WdIsland {
         }
         if ($script:IslDimDirty) {
             $script:IslDimDirty = $false
-            try {
-                [WdNative]::SetKeyedAlpha($f.Handle, [byte]$script:IslDimTarget)
-                if ($script:IslDimTarget -lt 255) { $script:IslLayered = $true }
-            } catch { }
+            $script:IslLayered = ([int]$script:IslDimTarget -lt 255)
+            $redraw = $true
         }
 
         # 置顶守护：全屏程序 / 资源管理器重启后可能把灵动岛挤下去，定期确认并恢复置顶
@@ -1565,7 +1641,6 @@ function Update-WdIsland {
         # 尺寸动画（缓动收敛快：约 7 帧到位；游戏 / 截图收起用更快的速率）
         $c = $script:IslCur; $t = $script:IslTarget
         $animating = $false
-        $geoApplied = $false
         if ([Math]::Abs($t.W - $c.W) -gt 0.4 -or [Math]::Abs($t.H - $c.H) -gt 0.4) {
             $animating = $true
             $fac = 0.48
@@ -1575,7 +1650,6 @@ function Update-WdIsland {
             if ([Math]::Abs($t.W - $c.W) -lt 0.8) { $c.W = $t.W }
             if ([Math]::Abs($t.H - $c.H) -lt 0.8) { $c.H = $t.H }
             Apply-WdIslandGeometry
-            $geoApplied = $true
             $redraw = $true
         }
 
@@ -1590,12 +1664,12 @@ function Update-WdIsland {
             try { $script:IslTimer.Interval = $want } catch { }
         }
 
-        # 只有画面内容确实变化才重绘（空转不重画，降低 CPU 与闪烁）
-        if ($redraw -and -not $script:IslHiddenFs) {
+        # 只有画面内容确实变化（或动画进行中）才提交新帧（空转不重画，降低 CPU）
+        if (($animating -or $redraw) -and -not $script:IslHiddenFs) {
             $sig = Get-WdIslandVisualSig
-            if ($sig -ne $script:IslLastSig) {
+            if ($animating -or $sig -ne $script:IslLastSig) {
                 $script:IslLastSig = $sig
-                if (-not $geoApplied) { $f.Invalidate() }
+                Update-WdIslandFrame
             }
         }
     } catch { Write-WdLog ("island tick: " + $_.Exception.Message) }
@@ -1611,11 +1685,24 @@ function Start-WdIsland {
     $f.ShowInTaskbar = $false
     $f.TopMost = $true
     $f.Text = 'Windynamic'
-    $f.BackColor = $script:WdIslandKeyColor
+    $f.BackColor = $th.BgBottom
     $f.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
     $f.MinimizeBox = $false
     $f.MaximizeBox = $false
-    if (-not (Enable-WdDoubleBuffered $f)) { Write-WdLog 'island: double buffer unavailable' }
+
+    # AI 输入框放独立宿主窗口：逐像素透明分层窗口（UpdateLayeredWindow）不显示子控件，
+    # 宿主窗口只在 AI 状态跟随输入槽定位显示，其余时间隐藏。
+    $hf = New-Object System.Windows.Forms.Form
+    $hf.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+    $hf.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+    $hf.ShowInTaskbar = $false
+    $hf.TopMost = $true
+    $hf.Text = 'Windynamic Input'
+    $hf.BackColor = $th.Card
+    $hf.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
+    $hf.MinimizeBox = $false
+    $hf.MaximizeBox = $false
+    $hf.Visible = $false
 
     $tb = New-Object System.Windows.Forms.TextBox
     $tb.BorderStyle = [System.Windows.Forms.BorderStyle]::None
@@ -1624,7 +1711,7 @@ function Start-WdIsland {
     $tb.Font = New-WdUiFont 11.5
     $tb.MaxLength = 2000
     $tb.AutoSize = $false
-    $tb.Visible = $false
+    $tb.Dock = [System.Windows.Forms.DockStyle]::Fill
     $tb.Add_KeyDown({
         param($s, $e)
         if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Enter) {
@@ -1632,70 +1719,27 @@ function Start-WdIsland {
             try { Start-WdAiQuestion } catch { }
         }
     })
-    $f.Controls.Add($tb)
+    $hf.Controls.Add($tb)
+    $script:IslAiHost = $hf
     $script:IslAiBox = $tb
 
-    $f.Add_Paint({
-        param($s, $e)
-        $ErrorActionPreference = 'Stop'
-        try {
-            $cw = $s.ClientSize.Width
-            $ch = $s.ClientSize.Height
-            if ($cw -le 0 -or $ch -le 0) { return }
-            # 自绘双缓冲：先画进内存位图，再一次性贴到窗口（杜绝动画/重绘时半帧闪烁）
-            if (-not $script:IslBuf -or $script:IslBufW -ne $cw -or $script:IslBufH -ne $ch) {
-                if ($script:IslBufG) { try { $script:IslBufG.Dispose() } catch { } }
-                if ($script:IslBuf) { try { $script:IslBuf.Dispose() } catch { } }
-                $script:IslBuf = New-Object System.Drawing.Bitmap($cw, $ch, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-                $script:IslBufG = [System.Drawing.Graphics]::FromImage($script:IslBuf)
-                $script:IslBufW = $cw
-                $script:IslBufH = $ch
-            }
-            $g = $script:IslBufG
-            $g.ResetTransform()
-            $g.Clear($script:WdTheme.BgBottom)
-            $g.ScaleTransform([single]$script:WdScale, [single]$script:WdScale)
-            # 视觉块在固定窗口内的偏移（动画不 resize 窗口，只平移内容）
-            $g.TranslateTransform([single]($script:IslOffX / $script:WdScale), [single]($script:IslOffY / $script:WdScale))
-            Draw-WdIsland $g ([single]$script:IslCur.W) ([single]$script:IslCur.H)
-            # 色键遮罩：把圆角形状之外的像素整块涂成色键色（原样复制，不做混合）。
-            # 分层窗口的 LWA_COLORKEY 使色键像素完全透明且鼠标穿透 —— 形状变化只需重绘，不再动窗口 Region。
-            $g.ResetTransform()
-            $mp = $null; $mr = $null; $kb = $null
-            try {
-                $mp = New-WdRoundRectPath ([single]$script:IslMaskX) ([single]$script:IslMaskY) ([single]$script:IslMaskW) ([single]$script:IslMaskH) ([single]$script:IslMaskR)
-                $mr = New-Object System.Drawing.Region($mp)
-                $mr.Complement((New-Object System.Drawing.Rectangle(0, 0, $cw, $ch)))
-                $g.SetClip($mr, [System.Drawing.Drawing2D.CombineMode]::Replace)
-                $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
-                $kb = New-Object System.Drawing.SolidBrush($script:WdIslandKeyColor)
-                $g.FillRectangle($kb, 0, 0, $cw, $ch)
-            } finally {
-                $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceOver
-                $g.ResetClip()
-                if ($kb) { $kb.Dispose() }
-                if ($mr) { $mr.Dispose() }
-                if ($mp) { $mp.Dispose() }
-            }
-            $e.Graphics.DrawImageUnscaled($script:IslBuf, 0, 0)
-        } catch { Write-WdLog ("paint: " + $_.Exception.Message) }
-    })
     $f.Add_MouseMove({
         param($s, $e)
         try {
             # 被遮挡的被动半透明态：不响应悬停（不恢复不透明、不高亮按钮）
             if ($script:IslPassiveCovered) {
-                if ($script:IslHover -ne '') { $script:IslHover = ''; $s.Invalidate() }
+                if ($script:IslHover -ne '') { $script:IslHover = ''; Update-WdIslandFrame }
                 return
             }
             $hit = Get-WdHit ($e.X - [int]$script:IslOffX) ($e.Y - [int]$script:IslOffY)
-            if ($hit -ne $script:IslHover) { $script:IslHover = $hit; $s.Invalidate() }
+            if ($hit -ne $script:IslHover) { $script:IslHover = $hit; Update-WdIslandFrame }
             # 鼠标移到半透明的胶囊上：立刻恢复不透明（勾选 Alt 模式时不自动恢复，必须 Alt 单击）
             if (-not (Test-WdIslandAltCover)) {
                 if ($script:IslLayered -and $script:IslDimTarget -lt 255) {
                     $script:IslDimTarget = 255
                     $script:IslDimDirty = $false
-                    try { [WdNative]::SetKeyedAlpha($s.Handle, [byte]255) } catch { }
+                    $script:IslLayered = $false
+                    Update-WdIslandFrame
                 }
             }
         } catch { }
@@ -1740,30 +1784,33 @@ function Start-WdIsland {
     $script:IslOffY = 0
     $script:IslLastFsCheck = [DateTime]::MinValue
     $script:IslLastCoverCheck = [DateTime]::MinValue
-$script:IslLastClipCheck = $null
-$script:IslLastTopCheck = [DateTime]::MinValue
+    $script:IslLastClipCheck = $null
+    $script:IslLastTopCheck = [DateTime]::MinValue
     $script:IslLastGeoKey = ''
     $script:IslLastSig = ''
     $script:IslLastRefresh = [DateTime]::MinValue
     $script:IslLastMediaSig = ''
     $script:IslTime = (Get-Date).ToString('HH:mm')
+    $script:IslFrames = 0
     Apply-WdIslandGeometry
 
-    # 分层色键窗口 + 不占 Alt+Tab：在 Show 之前设好 WS_EX_LAYERED（0x80000）| WS_EX_TOOLWINDOW（0x80）
-    # 之后窗口形状由色键透明决定，动画只重绘内容（不再逐帧 SetWindowRgn → 根治 DWM 重合成闪帧）
+    # 逐像素透明分层窗口：Show 之前设好 WS_EX_LAYERED（0x80000）| WS_EX_TOOLWINDOW（0x80），
+    # 之后每一帧由 Update-WdIslandFrame 用 UpdateLayeredWindow 整帧原子提交（不走 WM_PAINT / 擦背景 / 色键 / Region）
     try {
         if ((Initialize-WdNative) -and ('WdNative' -as [type])) {
             $hh = $f.Handle
             $ex = [WdNative]::GetWindowLong($hh, -20)
             $newEx = $ex -bor 0x80 -bor 0x80000
             if ($newEx -ne $ex) { [void][WdNative]::SetWindowLong($hh, -20, $newEx) }
-            [WdNative]::SetKeyedAlpha($hh, [byte]255)
         }
     } catch { Write-WdLog ("island layered: " + $_.Exception.Message) }
 
+    # 先提交首帧再显示：窗口一出现就是完整画面，不会闪出空白/黑底
+    Update-WdIslandFrame
     $f.Show()
+    try { $hf.Owner = $f } catch { }
     Set-WdFormCueBanner $tb '问我任何事…  Enter 发送'
-    $f.Invalidate()
+    Update-WdIslandFrame
 
     if (-not $script:IslTimer) {
         $script:IslTimer = New-Object System.Windows.Forms.Timer
@@ -1775,7 +1822,11 @@ $script:IslLastTopCheck = [DateTime]::MinValue
 
 function Stop-WdIsland {
     Stop-WdGlow -Immediate $true
-    try { if ($script:IslTimer) { $script:IslTimer.Stop() } } catch { }    try { if ($script:IslForm -and -not $script:IslForm.IsDisposed) { $script:IslForm.Close(); $script:IslForm.Dispose() } } catch { }
+    try { if ($script:IslTimer) { $script:IslTimer.Stop() } } catch { }
+    try { if ($script:IslAiHost -and -not $script:IslAiHost.IsDisposed) { $script:IslAiHost.Close(); $script:IslAiHost.Dispose() } } catch { }
+    $script:IslAiHost = $null
+    $script:IslAiBox = $null
+    try { if ($script:IslForm -and -not $script:IslForm.IsDisposed) { $script:IslForm.Close(); $script:IslForm.Dispose() } } catch { }
     try { if ($script:IslSettingsTimer) { $script:IslSettingsTimer.Stop(); $script:IslSettingsTimer.Dispose() } } catch { }
     $script:IslSettingsTimer = $null
     $script:IslForm = $null
@@ -1791,6 +1842,7 @@ function Stop-WdIsland {
     $script:IslLastGeoKey = ''
     $script:IslLastSig = ''
     $script:IslLastClipCheck = $null
+    $script:IslFrames = 0
     try { if ($script:IslBufG) { $script:IslBufG.Dispose() } } catch { }
     try { if ($script:IslBuf) { $script:IslBuf.Dispose() } } catch { }
     $script:IslBufG = $null; $script:IslBuf = $null; $script:IslBufW = 0; $script:IslBufH = 0

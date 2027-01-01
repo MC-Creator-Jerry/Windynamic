@@ -414,5 +414,13 @@ $script:IslState = $stateSaved0; $script:IslGameMode = $gameSaved0
 $script:WdCfg = $switchSaved
 [void](Update-WdIslandTarget)
 
+# --- 灵动岛帧渲染：UpdateLayeredWindow 逐像素透明（不再用色键 / Region / WM_PAINT 闪烁路径）---
+[void](Initialize-WdNative)
+Check 'native layered frame api present' (('WdNative' -as [type]) -ne $null -and ([WdNative].GetMethod('PushLayeredFrame') -ne $null) -and ([WdNative].GetMethod('UpdateLayeredWindow') -ne $null))
+Check 'island frame renderer defined' ((Get-Command Update-WdIslandFrame -ErrorAction SilentlyContinue) -ne $null)
+$islandSrc = [string](Get-Content -Raw -LiteralPath (Join-Path $script:WdRoot 'modules\wd-island.ps1'))
+Check 'island uses layered frame not colorkey' ($islandSrc -notmatch 'SetKeyedAlpha' -and $islandSrc -notmatch 'SetRoundRegion' -and $islandSrc -notmatch 'Add_Paint' -and $islandSrc -match 'PushLayeredFrame' -and $islandSrc -match 'Format32bppPArgb')
+Check 'island ai input hosted separately' ($islandSrc -match 'IslAiHost' -and $islandSrc -notmatch '\$f\.Controls\.Add\(\$tb\)')
+
 Write-Host ("SELFTEST_RESULT pass={0} fail={1}" -f $script:SelftestPass, $script:SelftestFail)
 $script:SelftestExit = $(if ($script:SelftestFail -eq 0) { 0 } else { 1 })

@@ -201,3 +201,17 @@
 4. **设置布局校验**：临时离屏脚本用 0 透明度打开设置窗口，逐页签 `DrawToBitmap` 截图并自动比对控件矩形：7 页签均 600×420、无 OUT-OF-PAGE、无 OVERLAP；顺手修正验证码页底部说明与 AI 页底部说明被裁切的问题。
 
 验证：lint 通过；SelfTest 176/176；渲染 24 张；设置 7 页签离屏布局检查通过。
+
+---
+
+## 十二、2027-01-01 第十二轮（版本 2027.0101.1124）：动画闪烁彻底根治（UpdateLayeredWindow 逐像素透明整帧提交）
+
+用户反馈放大/缩小动画仍在闪。上一版色键分层窗口依旧依赖 WM_PAINT 整窗重绘 + LWA_COLORKEY，且每帧 WM_SETREDRAW + RedrawWindow(RDW_ERASE) + 色键扫描，帧间会出现透明/半成品中间态。
+
+本版改为标准动画透明窗口架构：
+1. 离屏 `Format32bppPArgb`（预乘 ARGB）位图 → 每帧合成（透明底 + 圆角胶囊 + 内容 + 圆角外清零）→ `UpdateLayeredWindow`（`PushLayeredFrame`，ULW_ALPHA + SourceConstantAlpha）整帧原子提交给 DWM；不起 WM_PAINT、不擦背景、不色键、不动 Region、不改窗口尺寸。
+2. 智能半透明 / Alt 激活恢复直接用 `IslDimTarget` 作为整帧 alpha。
+3. AI 输入框移到独立宿主小窗 `IslAiHost`（ULW 窗口不显示子控件），随输入槽定位、离开 AI 状态隐藏。
+4. `Get-WdIslandVisualRect`：面板 / AI 自动收起判断鼠标是否在岛上改用真实可见矩形，修复固定窗口后误用整窗 Bounds 的问题。
+
+验证：lint OK；SelfTest 180/180；渲染 24 张；离屏实窗验证 UpdateLayeredWindow 提交成功、形状外 alpha=0 / 形状内 alpha=255。

@@ -3,7 +3,7 @@
 
 if (-not $script:WdRoot) { $script:WdRoot = Split-Path -Parent $PSScriptRoot }
 
-$script:WdVersion = '2027.0101.1115'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
+$script:WdVersion = '2027.0101.1124'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
 $script:WdLogFile = Join-Path $script:WdRoot 'logs\windynamic.log'
 
 # ---------- logging ----------
@@ -704,6 +704,24 @@ public static class WdNative {
             SetWindowLong(hWnd, -20, ex | 0x80000);
         }
         SetLayeredWindowAttributes(hWnd, IslandKeyColor, alpha, 0x03); // LWA_COLORKEY | LWA_ALPHA
+    }
+    // ---- 逐像素透明分层窗口（UpdateLayeredWindow）----
+    // 每一帧把一张预乘 ARGB 位图整帧原子提交给 DWM：不经过 WM_PAINT / 擦背景 / 色键扫描，
+    // 形状动画（缩放、圆角、半透明）不会出现中间帧闪烁。
+    [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int cx; public int cy; }
+    [StructLayout(LayoutKind.Sequential, Pack = 1)] public struct BLENDFUNCTION { public byte BlendOp; public byte BlendFlags; public byte SourceConstantAlpha; public byte AlphaFormat; }
+    [DllImport("user32.dll", SetLastError = true)] public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize, IntPtr hdcSrc, ref POINT pptSrc, uint crKey, ref BLENDFUNCTION pblend, uint dwFlags);
+    public static bool PushLayeredFrame(IntPtr hWnd, IntPtr hdcSrc, int x, int y, int w, int h, byte alpha) {
+        if (hWnd == IntPtr.Zero || hdcSrc == IntPtr.Zero || w <= 0 || h <= 0) return false;
+        POINT dst = new POINT(); dst.X = x; dst.Y = y;
+        SIZE size = new SIZE(); size.cx = w; size.cy = h;
+        POINT src = new POINT(); src.X = 0; src.Y = 0;
+        BLENDFUNCTION bf = new BLENDFUNCTION();
+        bf.BlendOp = 0;            // AC_SRC_OVER
+        bf.BlendFlags = 0;
+        bf.SourceConstantAlpha = alpha;
+        bf.AlphaFormat = 1;        // AC_SRC_ALPHA（位图已是预乘 alpha）
+        return UpdateLayeredWindow(hWnd, IntPtr.Zero, ref dst, ref size, hdcSrc, ref src, 0, ref bf, 2); // ULW_ALPHA
     }
     // TextBox 占位提示
     public static void SetCueBanner(IntPtr hWnd, string text) {

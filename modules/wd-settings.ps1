@@ -741,14 +741,15 @@ function Open-WdSettings {
             if ($cfg.island.enabled) {
                 if (-not $script:IslForm -or $script:IslForm.IsDisposed) { Start-WdIsland }
                 else {
-                    $script:IslForm.BackColor = $script:WdIslandKeyColor
+                    $script:IslForm.BackColor = $script:WdTheme.BgBottom
                     $script:IslDimDirty = $false
                     $script:IslLastGeoKey = ''
                     Update-WdIslandTarget
                     Apply-WdIslandGeometry
-                    $script:IslForm.Invalidate()
+                    Update-WdIslandFrame
                 }
                 if ($script:IslAiBox) { $script:IslAiBox.BackColor = $script:WdTheme.Card; $script:IslAiBox.ForeColor = $script:WdTheme.Text }
+                if ($script:IslAiHost -and -not $script:IslAiHost.IsDisposed) { $script:IslAiHost.BackColor = $script:WdTheme.Card }
             } else { Stop-WdIsland }
 
             if ($cfg.widgets.enabled) {

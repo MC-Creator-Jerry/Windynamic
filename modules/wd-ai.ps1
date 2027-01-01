@@ -343,7 +343,7 @@ function Start-WdAiNextRequest {
 }
 
 function Invalidate-WdAiViews {
-    try { if ($script:IslForm -and -not $script:IslForm.IsDisposed -and $script:IslState -eq 'ai') { $script:IslForm.Invalidate() } } catch { }
+    try { if ($script:IslForm -and -not $script:IslForm.IsDisposed -and $script:IslState -eq 'ai') { if (Get-Command Update-WdIslandFrame -ErrorAction SilentlyContinue) { Update-WdIslandFrame } } } catch { }
     try { if ($script:DockForm -and -not $script:DockForm.IsDisposed -and $script:DockForm.Visible) { $script:DockForm.Invalidate() } } catch { }
 }
 
