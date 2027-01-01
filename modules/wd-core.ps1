@@ -3,7 +3,7 @@
 
 if (-not $script:WdRoot) { $script:WdRoot = Split-Path -Parent $PSScriptRoot }
 
-$script:WdVersion = '2026.1231.2327'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
+$script:WdVersion = '2027.0101.1053'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
 $script:WdLogFile = Join-Path $script:WdRoot 'logs\windynamic.log'
 
 # ---------- logging ----------
@@ -689,6 +689,17 @@ public static class WdNative {
             SetWindowLong(hWnd, -20, ex | 0x80000);
         }
         SetLayeredWindowAttributes(hWnd, 0, alpha, 0x02);
+    }
+    // 灵动岛色键透明：纯品红 RGB(255,0,255)（COLORREF 0x00FF00FF）
+    // 必须用 0/255 极值：预乘/量化转换不会改变它们（254 这类值会被 GDI+ 舍入成 255 导致色键失灵）。
+    public const uint IslandKeyColor = 0x00FF00FF;
+    public static void SetKeyedAlpha(IntPtr hWnd, byte alpha) {
+        if (hWnd == IntPtr.Zero) return;
+        int ex = GetWindowLong(hWnd, -20);
+        if ((ex & 0x80000) == 0) {
+            SetWindowLong(hWnd, -20, ex | 0x80000);
+        }
+        SetLayeredWindowAttributes(hWnd, IslandKeyColor, alpha, 0x03); // LWA_COLORKEY | LWA_ALPHA
     }
     // TextBox 占位提示
     public static void SetCueBanner(IntPtr hWnd, string text) {

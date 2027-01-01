@@ -2,7 +2,7 @@
 
 Windows 桌面小工具（PowerShell + WinForms 单进程，零第三方依赖）：灵动岛 + 桌面小组件 + 系统优化 + AI 助手（可操作电脑 + 看屏）+ 自动更新。
 
-首次发布：2026-12-31 ｜ 版本 `2026.1231.2327` ｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
+首次发布：2026-12-31 ｜ 版本 `2027.0101.1053` ｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
 
 > ⚠ **ARM64 版本说明**：`Windynamic-arm64.zip` 是面向 Windows on ARM 的实验性构建，**未在真实 ARM64 设备上完成实机测试**，使用后果需自行承担（详见下文「ARM64 版本」）。
 
@@ -121,7 +121,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Windynamic.ps1 -SmokeTest   
 - 无多屏定位 UI（灵动岛固定在主屏，小组件仅做越界拉回）。
 - ARM64 版本未实机测试。
 
-## 本次迭代（2026.1231.2327）：设备状态图标条 + 消息通知 + 浅色模式
+## 本次迭代（2027.0101.1053）：动画闪烁根治（色键分层窗口）
+
+1. **根因**：上一轮把窗口改成固定尺寸后，动画每帧仍在调用 `SetWindowRgn` 改圆角 Region。Windows 在可见窗口上改 Region 会触发 DWM 重新合成，新露出的区域在重绘完成前先显示旧帧/背景，肉眼就是“闪”。
+2. **方案**：灵动岛改成**分层色键窗口**——启动时设 `WS_EX_LAYERED | WS_EX_TOOLWINDOW`，`SetLayeredWindowAttributes` 用纯品红 `#FF00FF` 色键 + 全局 alpha 组合（`LWA_COLORKEY | LWA_ALPHA`，新增 `WdNative.SetKeyedAlpha`）。每帧绘制完把圆角形状之外的像素用 `CompositingMode.SourceCopy` 整块涂成色键色（`Graphics.SetClip` 取圆角路径补集，不经过 GDI+ 混合），色键像素完全透明且鼠标穿透。
+3. **效果**：动画期间窗口尺寸 / 位置 / Region 全程不变，只重绘内容 → DWM 每帧只呈现一次完整合成；智能半透明降 alpha 与色键共存；命中 / 点击穿透与原 Region 行为一致。色键必须用 0/255 极值（254 会被 GDI+ 量化成 255 导致色键失效），缓冲位图改用 `Format32bppArgb`。
+4. **验证**：像素级单测（形状外精确 255,0,255、形状内无杂散色键色）+ 离屏实窗测试（扩展样式含 LAYERED/TOOLWINDOW、状态切换无 paint 报错）；lint 通过；`-SelfTest` 162/162；渲染 22 张。
+
+## 历史迭代（2026.1231.2327）：设备状态图标条 + 消息通知 + 浅色模式
 
 1. **设备状态图标条**：收起态在时间与电脑状态之间显示设备指示图标——麦克风使用中（橙 / CapabilityAccessManager 注册表检测）、摄像头使用中（绿 / 同上）、录屏中（红圈 / 录屏软件进程）、上传 >100 KB/s（蓝纸飞机 / 网速采样）、多显示器（黄 / Screen.AllScreens）、正在播放音频（紫色跳动波形 / SMTC）；后台 runspace 3 秒轮询，图标条随状态出现/消失，胶囊宽度平滑自适应。
 2. **消息通知**：新模块 `wd-notify.ps1`——本机 HTTP 接口 `http://127.0.0.1:27132/?title=标题&text=内容`（GET / POST JSON / 纯文本 body 均可，仅 127.0.0.1 可访问）接收任何来源的消息；收起态右侧显示任务栏样式的铃铛图标带未读红点数（点击打开消息面板），面板可看列表、点卡片复制内容、清空；托盘「消息」菜单入口；设置默认开启。

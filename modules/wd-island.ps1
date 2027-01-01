@@ -51,10 +51,18 @@ $script:IslHPanelBase = 258.0
 $script:IslHPanelMedia = 288.0
 $script:IslWAi = 480.0
 $script:IslHAi = 402.0
-# 固定窗口尺寸（所有状态的最大值；动画只改 Region，不再 resize 窗口）
+# 固定窗口尺寸（所有状态的最大值；动画只重绘 + 色键透明，不 resize 窗口、不改 Region）
 $script:IslWinWMax = 640.0   # toast 最宽 640
 $script:IslWinHMax = 402.0   # AI 面板最高 402
 $script:IslLastGeoKey = ''
+# 色键透明色纯品红 RGB(255,0,255)：与原生 WdNative.IslandKeyColor(COLORREF 0x00FF00FF) 一致
+$script:WdIslandKeyColor = [System.Drawing.Color]::FromArgb(255, 255, 0, 255)
+# 当前可见形状矩形（像素坐标，Apply-WdIslandGeometry 更新，Paint 用来涂色键遮罩）
+$script:IslMaskX = 0
+$script:IslMaskY = 0
+$script:IslMaskW = 0
+$script:IslMaskH = 0
+$script:IslMaskR = 0
 $script:IslBuf = $null
 $script:IslBufW = 0
 $script:IslBufH = 0
@@ -83,7 +91,7 @@ function Get-WdIslandBounds {
 }
 
 function Get-WdIslandWindowRect {
-    # 窗口固定为最大态尺寸（AI 面板），动画只改 Region 与重绘内容，不再 resize —— 根治动画闪烁
+    # 窗口固定为最大态尺寸（AI 面板），动画只重绘内容（形状由色键透明决定），不再 resize —— 根治动画闪烁
     $s = $script:WdScale
     $scr = [System.Windows.Forms.Screen]::PrimaryScreen
     $b = $scr.Bounds
@@ -118,6 +126,12 @@ function Apply-WdIslandGeometry {
     } else {
         $script:IslOffY = [int]($w.H - $g.H)
     }
+    # 当前可见形状（像素坐标）：绘制时用色键把形状外像素涂成透明色，替代逐帧 SetWindowRgn
+    $script:IslMaskX = $script:IslOffX
+    $script:IslMaskY = $script:IslOffY
+    $script:IslMaskW = $g.W
+    $script:IslMaskH = $g.H
+    $script:IslMaskR = $rad
     # 几何 + 圆角 + 偏移都没变就不动窗口（避免无谓重绘）
     $key = ('{0}|{1}|{2}|{3}|{4}|{5}|{6}' -f $w.X, $w.Y, $g.W, $g.H, $rad, $script:IslOffX, $script:IslOffY)
     if ($key -eq $script:IslLastGeoKey) {
@@ -128,8 +142,11 @@ function Apply-WdIslandGeometry {
     $h = $f.Handle
     if ($h -ne [IntPtr]::Zero) { [void][WdNative]::BeginUpdate($h) }
     try {
-        $f.SetBounds($w.X, $w.Y, $w.W, $w.H)
-        if ($h -ne [IntPtr]::Zero) { [WdNative]::SetRoundRegionAt($h, $script:IslOffX, $script:IslOffY, $g.W, $g.H, $rad) }
+        # 窗口矩形固定为最大态（640×402+缩放），只有位置/尺寸真的变了才动 SetBounds
+        $cur = $f.Bounds
+        if ($cur.X -ne $w.X -or $cur.Y -ne $w.Y -or $cur.Width -ne $w.W -or $cur.Height -ne $w.H) {
+            $f.SetBounds($w.X, $w.Y, $w.W, $w.H)
+        }
         Update-WdIslandChildren
     } finally {
         if ($h -ne [IntPtr]::Zero) { [WdNative]::EndUpdate($h) }
@@ -861,7 +878,7 @@ function Invoke-WdThemeRefresh {
     # 深浅模式切换后：刷新灵动岛 / 小组件 / AI 底部窗口的背景色与内容
     try {
         if ($script:IslForm -and -not $script:IslForm.IsDisposed) {
-            $script:IslForm.BackColor = $script:WdTheme.BgBottom
+            $script:IslForm.BackColor = $script:WdIslandKeyColor
             $script:IslLastGeoKey = ''
             Apply-WdIslandGeometry
             $script:IslForm.Invalidate()
@@ -1409,7 +1426,7 @@ function Update-WdIsland {
         if ($script:IslDimDirty) {
             $script:IslDimDirty = $false
             try {
-                [WdNative]::SetLayeredAlpha($f.Handle, [byte]$script:IslDimTarget)
+                [WdNative]::SetKeyedAlpha($f.Handle, [byte]$script:IslDimTarget)
                 if ($script:IslDimTarget -lt 255) { $script:IslLayered = $true }
             } catch { }
         }
@@ -1483,7 +1500,7 @@ function Start-WdIsland {
     $f.ShowInTaskbar = $false
     $f.TopMost = $true
     $f.Text = 'Windynamic'
-    $f.BackColor = $th.BgBottom
+    $f.BackColor = $script:WdIslandKeyColor
     $f.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
     $f.MinimizeBox = $false
     $f.MaximizeBox = $false
@@ -1518,7 +1535,7 @@ function Start-WdIsland {
             if (-not $script:IslBuf -or $script:IslBufW -ne $cw -or $script:IslBufH -ne $ch) {
                 if ($script:IslBufG) { try { $script:IslBufG.Dispose() } catch { } }
                 if ($script:IslBuf) { try { $script:IslBuf.Dispose() } catch { } }
-                $script:IslBuf = New-Object System.Drawing.Bitmap($cw, $ch, [System.Drawing.Imaging.PixelFormat]::Format32bppPArgb)
+                $script:IslBuf = New-Object System.Drawing.Bitmap($cw, $ch, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
                 $script:IslBufG = [System.Drawing.Graphics]::FromImage($script:IslBuf)
                 $script:IslBufW = $cw
                 $script:IslBufH = $ch
@@ -1527,9 +1544,28 @@ function Start-WdIsland {
             $g.ResetTransform()
             $g.Clear($script:WdTheme.BgBottom)
             $g.ScaleTransform([single]$script:WdScale, [single]$script:WdScale)
-            # 视觉块在固定窗口内的偏移（动画不 resize 窗口，只平移内容 + Region）
+            # 视觉块在固定窗口内的偏移（动画不 resize 窗口，只平移内容）
             $g.TranslateTransform([single]($script:IslOffX / $script:WdScale), [single]($script:IslOffY / $script:WdScale))
             Draw-WdIsland $g ([single]$script:IslCur.W) ([single]$script:IslCur.H)
+            # 色键遮罩：把圆角形状之外的像素整块涂成色键色（原样复制，不做混合）。
+            # 分层窗口的 LWA_COLORKEY 使色键像素完全透明且鼠标穿透 —— 形状变化只需重绘，不再动窗口 Region。
+            $g.ResetTransform()
+            $mp = $null; $mr = $null; $kb = $null
+            try {
+                $mp = New-WdRoundRectPath ([single]$script:IslMaskX) ([single]$script:IslMaskY) ([single]$script:IslMaskW) ([single]$script:IslMaskH) ([single]$script:IslMaskR)
+                $mr = New-Object System.Drawing.Region($mp)
+                $mr.Complement((New-Object System.Drawing.Rectangle(0, 0, $cw, $ch)))
+                $g.SetClip($mr, [System.Drawing.Drawing2D.CombineMode]::Replace)
+                $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
+                $kb = New-Object System.Drawing.SolidBrush($script:WdIslandKeyColor)
+                $g.FillRectangle($kb, 0, 0, $cw, $ch)
+            } finally {
+                $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceOver
+                $g.ResetClip()
+                if ($kb) { $kb.Dispose() }
+                if ($mr) { $mr.Dispose() }
+                if ($mp) { $mp.Dispose() }
+            }
             $e.Graphics.DrawImageUnscaled($script:IslBuf, 0, 0)
         } catch { Write-WdLog ("paint: " + $_.Exception.Message) }
     })
@@ -1542,7 +1578,7 @@ function Start-WdIsland {
             if ($script:IslLayered -and $script:IslDimTarget -lt 255) {
                 $script:IslDimTarget = 255
                 $script:IslDimDirty = $false
-                try { [WdNative]::SetLayeredAlpha($s.Handle, [byte]255) } catch { }
+                try { [WdNative]::SetKeyedAlpha($s.Handle, [byte]255) } catch { }
             }
         } catch { }
     })
@@ -1580,18 +1616,22 @@ $script:IslLastTopCheck = [DateTime]::MinValue
     $script:IslLastMediaSig = ''
     $script:IslTime = (Get-Date).ToString('HH:mm')
     Apply-WdIslandGeometry
+
+    # 分层色键窗口 + 不占 Alt+Tab：在 Show 之前设好 WS_EX_LAYERED（0x80000）| WS_EX_TOOLWINDOW（0x80）
+    # 之后窗口形状由色键透明决定，动画只重绘内容（不再逐帧 SetWindowRgn → 根治 DWM 重合成闪帧）
+    try {
+        if ((Initialize-WdNative) -and ('WdNative' -as [type])) {
+            $hh = $f.Handle
+            $ex = [WdNative]::GetWindowLong($hh, -20)
+            $newEx = $ex -bor 0x80 -bor 0x80000
+            if ($newEx -ne $ex) { [void][WdNative]::SetWindowLong($hh, -20, $newEx) }
+            [WdNative]::SetKeyedAlpha($hh, [byte]255)
+        }
+    } catch { Write-WdLog ("island layered: " + $_.Exception.Message) }
+
     $f.Show()
     Set-WdFormCueBanner $tb '问我任何事…  Enter 发送'
     $f.Invalidate()
-
-    # 不占 Alt+Tab：加 WS_EX_TOOLWINDOW（防闪烁靠 DoubleBuffered + 原生重绘锁）
-    try {
-        if ((Initialize-WdNative) -and ('WdNative' -as [type])) {
-            $ex = [WdNative]::GetWindowLong($f.Handle, -20)
-            $newEx = $ex -bor 0x80
-            if ($newEx -ne $ex) { [void][WdNative]::SetWindowLong($f.Handle, -20, $newEx) }
-        }
-    } catch { }
 
     if (-not $script:IslTimer) {
         $script:IslTimer = New-Object System.Windows.Forms.Timer

@@ -173,3 +173,17 @@
 7. **小组件右键菜单 + 设置页签**：ContextMenuStrip 六项内容开关（即时生效写盘 + 重设 Region），高度按可见行自适应；设置 7 页签（86px 页签宽）。
 
 验证：lint 通过；SelfTest 162/162；渲染 22 张；SmokeTest exit 0。
+
+---
+
+## 十、2027-01-01 第九轮（版本 2027.0101.1053）：动画闪烁根治（色键分层窗口）
+
+用户升级到 2327 后反馈“每次动画（放大缩小）还是会闪”。排查结论：固定窗口尺寸只解决了 resize 的中间帧，但每帧仍在 `SetWindowRgn` 改圆角 Region —— 可见窗口改 Region 会触发 DWM 重新合成，新露出区域在重绘前先呈现旧帧/背景，即闪烁来源。
+
+解法（与 Rainmeter 等悬浮组件同类做法）：改成**分层色键窗口**。
+1. 启动时（Show 之前）设 `WS_EX_LAYERED | WS_EX_TOOLWINDOW`，`SetLayeredWindowAttributes(hwnd, #FF00FF, alpha, LWA_COLORKEY|LWA_ALPHA)`（新增 `WdNative.SetKeyedAlpha`；智能半透明的 alpha 变更也走它，保持色键）。
+2. Paint：完整绘制一帧后，用 `Graphics.SetClip(圆角路径补集)` + `CompositingMode.SourceCopy` + `FillRectangle` 把形状外像素整块涂成纯品红；`DrawImageUnscaled` 一次性贴到窗口。
+3. 动画全程窗口位置/尺寸/Region 都不变，只重绘 → DWM 每帧一次原子合成，无闪。
+4. 踩坑：色键不能用 254 这类值（`Format32bppPArgb` 量化后 254→255 导致色键失效），必须用 0/255 极值纯品红；缓冲改 `Format32bppArgb`；形状内不得出现纯品红（已逐像素扫描确认）。
+
+验证：像素级验证（形状外四角=255,0,255；形状内 0 个杂散色键色）；离屏实窗测试（IExtendedStyle 含 0x80000/0x80，panel→ai→compact 动画全程无 paint 报错、缓冲 960×603）；lint 通过；SelfTest 162/162；渲染 22 张。

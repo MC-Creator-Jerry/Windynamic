@@ -723,7 +723,7 @@ function Open-WdSettings {
             if ($cfg.island.enabled) {
                 if (-not $script:IslForm -or $script:IslForm.IsDisposed) { Start-WdIsland }
                 else {
-                    $script:IslForm.BackColor = $script:WdTheme.BgBottom
+                    $script:IslForm.BackColor = $script:WdIslandKeyColor
                     $script:IslDimDirty = $false
                     $script:IslLastGeoKey = ''
                     Update-WdIslandTarget
