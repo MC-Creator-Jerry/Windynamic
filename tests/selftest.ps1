@@ -361,7 +361,7 @@ Check 'glyph monitor nonempty' ((Get-WdGlyph 'monitor').Length -eq 1)
 $secondsSaved = $false
 try { $secondsSaved = [bool]$script:WdCfg.island.showSeconds } catch { }
 $script:WdCfg.island.showSeconds = $false
-Check 'compact extra width idle baseline' ((Get-WdCompactExtraWidth) -eq (17 * $devBaseline))
+Check 'compact extra width idle baseline' ((Get-WdCompactExtraWidth) -eq ((17 * $devBaseline) + 26))   # +26 = 常驻铃铛
 $script:WdCfg.island.showSeconds = $true
 Check 'compact extra width seconds' ((Get-WdCompactExtraWidth) -ge 36)
 $script:WdCfg.island.showSeconds = $secondsSaved
@@ -450,6 +450,10 @@ Check 'panel header drops cpu/mem chips' ($islandSrc -notmatch 'chipW = 104' -an
 Check 'panel drops collapse button' ($islandSrc -notmatch "'collapse', '收起'")
 Check 'panel buttons two-char labels' ($islandSrc -match "@\('ai', 'AI'\)" -and $islandSrc -match "@\('opt', '优化'\)" -and $islandSrc -match "@\('otp', '验证'\)" -and $islandSrc -match "@\('notify', '消息'\)")
 Check 'auto collapse default 200ms' ($coreSrc -match 'autoCollapseMs = 200' -and $islandSrc -notmatch 'autoCollapseMs\) -gt 1200')
+# 2027.0101.1330：常驻铃铛 + 微信/QQ 本地 IM 消息检测（系统通知事件 + 弹窗窗口）
+Check 'compact bell always on' ($islandSrc -match '\$x \+= 26   # 常驻消息铃铛' -and $islandSrc -notmatch 'if \(\$unread -gt 0\) \{ \$bellW')
+Check 'im watch sources present' ($notifySrc -match 'PushNotification-Platform/Operational' -and $notifySrc -match 'im-popup' -and $notifySrc -match 'im-toast')
+Check 'im watch config default on' ($coreSrc -match 'imWatch = \$true' -and $notifySrc -match 'function Start-WdImWatch')
 
 # 游戏模式 + 媒体同时激活：目标尺寸应是游戏胶囊（绘制顺序修复的对应目标断言）
 $gmSaved = $script:IslGameMode

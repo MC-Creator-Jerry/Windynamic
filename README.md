@@ -2,7 +2,7 @@
 
 Windows 桌面小工具（PowerShell + WinForms 单进程，零第三方依赖）：灵动岛 + 桌面小组件 + 系统优化 + AI 助手（可操作电脑 + 看屏）+ 自动更新。
 
-首次发布：2026-12-31 ｜ 版本 `2027.0101.1312`（测试版 Beta，稳定版见 Release 列表）｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
+首次发布：2026-12-31 ｜ 版本 `2027.0101.1330`（测试版 Beta，稳定版见 Release 列表）｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
 
 > ⚠ **ARM64 版本说明**：`Windynamic-arm64.zip` 是面向 Windows on ARM 的实验性构建，**未在真实 ARM64 设备上完成实机测试**，使用后果需自行承担（详见下文「ARM64 版本」）。
 
@@ -127,7 +127,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Windynamic.ps1 -SmokeTest   
 - **测试版**：`WD_PRERELEASE=1 python tools/github_publish.py` 发布为 pre-release（Beta），自动更新不推送，需手动下载尝鲜；验证无误后合入下一个稳定版。
 - `version.json` 的 `channel` 字段标记当前包属于哪条线（`stable` / `beta`）。
 
-## 本次迭代（2027.0101.1312 · 测试版）：交互两连改
+## 本次迭代（2027.0101.1330 · 测试版）：消息铃铛 + 微信/QQ 检测
+
+1. **收起态最右边常驻消息铃铛**：不再只在有未读时出现——无未读=暗色铃铛，有未读=亮色 + 数字角标（>9 显示 9+），点击直接进消息面板。
+2. **微信 / QQ / TIM 消息检测**（`notify.imWatch`，默认开）：两个信号源喂进现有消息管道，命中后灵动岛自动弹「新消息：微信」提示、铃铛亮起——
+   - **系统通知事件**：监听 Windows 通知平台日志（已实测本机事件属性带 AppUserModelId），QQ NT、开启「系统通知」的微信等走系统通知的 IM 都会命中；
+   - **弹窗窗口检测**：微信/QQ/TIM 主进程新建可见小弹窗（排除主窗口、IME、系统辅助窗口、小程序宿主进程）。
+   - 能力边界（实测结论）：事件与弹窗里**拿不到消息正文**，提示为「微信：收到新消息」；WinRT UserNotificationListener（可拿正文）在 PowerShell 5.1 下六种调用路径全部投影失败，无法使用，故未采用。
+3. 验证：lint 通过；`-SelfTest` 200/200（+4：常驻铃铛、IM 信号源、imWatch 默认值、宽度基线 +26）；离屏渲染 25 张。
+
+## 上一轮（2027.0101.1312 · 测试版）：交互两连改
 
 1. **去掉「收起」按钮**：鼠标离开展开区域约 0.2 秒自动缩回原大小（此前延迟 1.2 秒且有收起按钮）；`autoCollapseMs` 默认值 1200 → 200。
 2. **按钮全部压成 2 字以内**：AI 助手→**AI**、一键优化→**优化**、验证码→**验证**，专注激活时显示**结束**；面板按钮 8 → 7 个，每个按钮更宽、不再出现「AI...」式截断。

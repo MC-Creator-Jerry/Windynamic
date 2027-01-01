@@ -227,6 +227,15 @@
 
 ---
 
+## 十七、2027-01-01（版本 2027.0101.1330 · 测试版）：消息铃铛 + 微信/QQ 检测
+
+1. 收起态最右常驻铃铛（无未读暗色 / 有未读亮色+角标），点击进消息面板；宽度基线恒 +26。
+2. 本地 IM 检测（notify.imWatch 默认开）：A=Windows 通知平台事件日志（3052/3153/2418/2416 属性带 AppUserModelId，白名单微信/QQ/TIM/钉钉/Telegram/飞书）；B=微信/QQ/TIM 主进程新建可见弹窗（排除主窗口/IME/辅助窗口/WeChatAppEx）。喂进现有 Pending 管道 → 岛自动 toast + 铃铛。
+3. 实测放弃：WinRT UserNotificationListener（正文可取，但 PS 5.1 投影/COM 封送六种路径全败）；微信隐藏主窗口 UIA 树为空（Qt 未暴露）。
+4. 回归：自测 199 项（+3）、渲染 25 张。
+
+---
+
 ## 十六、2027-01-01（版本 2027.0101.1312 · 测试版）：交互两连改
 
 1. 版本分线：稳定版（正式 Release + 自动更新）／测试版（pre-release Beta，不推送）；发布脚本 `WD_PRERELEASE=1`，version.json 加 channel 字段。

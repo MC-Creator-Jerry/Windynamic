@@ -36,6 +36,12 @@
     "emptyRecycleBin": false,
     "browserCache": true
   },
+  "notify": {
+    "enabled": true,
+    "httpEnabled": true,
+    "imWatch": true,
+    "port": 27132
+  },
   "theme": "cyan",
   "hotkeys": {
     "enabled": true

@@ -10,6 +10,7 @@ $script:NotifyShared = @{
     Pending = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
     HttpUp  = $false
     LastErr = ''
+    ImUp    = $false
 }
 $script:NotifyHttpPs = $null
 
@@ -186,6 +187,7 @@ function Start-WdNotify {
         $script:NotifyHttpPs = $null
     }
     Write-WdLog 'notify watcher started'
+    Start-WdImWatch
 }
 
 function Stop-WdNotify {
@@ -193,12 +195,151 @@ function Stop-WdNotify {
     try { if ($script:NotifyHttpPs) { $script:NotifyHttpPs.Dispose() } } catch { }
     $script:NotifyHttpPs = $null
     $script:NotifyShared.HttpUp = $false
+    Stop-WdImWatch
 }
 
 function Restart-WdNotifyWatchers {
     Stop-WdNotify
     Start-Sleep -Milliseconds 200
     Start-WdNotify
+}
+
+# ---------- 本地 IM 消息检测（微信 / QQ / TIM 等） ----------
+# 两个信号源（机制均已实测可用）：
+#  A. Windows 系统通知事件日志（PushNotification-Platform/Operational，事件 3052/3153/2418/2416
+#     的属性里带 AppUserModelId）——QQ NT、开启「系统通知」的微信等所有走系统通知的 IM。
+#     注意：事件里没有消息正文，只有「哪个 App 来了通知」。
+#  B. IM 主进程新建的可见顶层弹窗（排除主窗口与已知辅助窗口）——托盘隐藏时的自绘弹窗。
+# 命中即推入 Pending → Update-WdNotify 现有链路 → 灵动岛 toast + 铃铛反应自动生效。
+function Get-WdImAppName {
+    param([string]$Key)
+    if ($Key -match '(?i)wechat|weixin') { return '微信' }
+    if ($Key -match '(?i)\btim\b') { return 'TIM' }
+    if ($Key -match '(?i)dingtalk') { return '钉钉' }
+    if ($Key -match '(?i)telegram') { return 'Telegram' }
+    if ($Key -match '(?i)feishu|lark') { return '飞书' }
+    if ($Key -match '(?i)\bqq\b') { return 'QQ' }
+    return ''
+}
+
+function Start-WdImWatch {
+    if ($script:NotifyImPs) { return }
+    if (-not [bool]$script:WdCfg.notify.enabled) { return }
+    if (-not [bool]$script:WdCfg.notify.imWatch) { return }
+    try {
+        $psIm = [powershell]::Create()
+        $null = $psIm.AddScript({
+            param($Shared)
+            if (-not ('WdImWin32' -as [type])) {
+                Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class WdImWin32 {
+    public delegate bool EnumCb(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumCb cb, IntPtr l);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder sb, int max);
+    [DllImport("user32.dll")] public static extern int GetClassName(IntPtr h, StringBuilder sb, int max);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+    // 返回 "hwnd" -> "pid|class|title|w|h"（仅可见顶层窗口）
+    public static Dictionary<string, string> VisibleWindows(HashSet<int> pids) {
+        var list = new Dictionary<string, string>();
+        EnumCb cb = delegate(IntPtr h, IntPtr l) {
+            uint pid; GetWindowThreadProcessId(h, out pid);
+            int p = (int)pid;
+            if (!pids.Contains(p)) return true;
+            if (!IsWindowVisible(h)) return true;
+            var c = new StringBuilder(256); GetClassName(h, c, 256);
+            var t = new StringBuilder(256); GetWindowText(h, t, 256);
+            RECT r; GetWindowRect(h, out r);
+            list[h.ToString()] = p + "|" + c + "|" + t + "|" + (r.R - r.L) + "|" + (r.B - r.T);
+            return true;
+        };
+        EnumWindows(cb, IntPtr.Zero);
+        return list;
+    }
+}
+'@
+            }
+            function Map-ImName {
+                param([string]$Key)
+                if ($Key -match '(?i)wechat|weixin') { return '微信' }
+                if ($Key -match '(?i)\btim\b') { return 'TIM' }
+                if ($Key -match '(?i)dingtalk') { return '钉钉' }
+                if ($Key -match '(?i)telegram') { return 'Telegram' }
+                if ($Key -match '(?i)feishu|lark') { return '飞书' }
+                if ($Key -match '(?i)\bqq\b') { return 'QQ' }
+                return ''
+            }
+            $Shared.ImUp = $true
+            $lastRec = -1          # 首轮读到的最大记录号，之后只取更大的（不回放历史通知）
+            $prevWins = $null      # 首轮窗口基线（启动前已存在的窗口不触发）
+            while ($Shared.Running) {
+                Start-Sleep -Milliseconds 1600
+                # --- 源 A：系统通知事件（AppUserModelId 属性）---
+                try {
+                    $xpath = "*[System[(EventID=3052 or EventID=3153 or EventID=2418 or EventID=2416) and TimeCreated[timediff(@SystemTime) <= 8000]]]"
+                    $q = New-Object System.Diagnostics.Eventing.Reader.EventLogQuery('Microsoft-Windows-PushNotification-Platform/Operational', [System.Diagnostics.Eventing.Reader.PathType]::LogName, $xpath)
+                    $reader = New-Object System.Diagnostics.Eventing.Reader.EventLogReader($q)
+                    while ($true) {
+                        $e = $reader.ReadEvent()
+                        if ($null -eq $e) { break }
+                        $rid = [long]$e.RecordId
+                        if ($lastRec -ge 0 -and $rid -le $lastRec) { continue }
+                        if ($rid -gt $lastRec) { $lastRec = $rid }
+                        $props = $e.Properties
+                        $aumid = ''
+                        if ($e.Id -in 3052, 3153) { if ($props.Count -ge 2) { $aumid = [string]$props[1].Value } }
+                        else { if ($props.Count -ge 1) { $aumid = [string]$props[0].Value } }
+                        if (-not $aumid -or $aumid -match '(?i)windynamic') { continue }
+                        $nm = Map-ImName $aumid
+                        if ($nm -and $Shared.Pending.Count -lt 100) { $Shared.Pending.Add(@{ Title = $nm; Text = '收到新消息'; Source = 'im-toast' }) | Out-Null }
+                    }
+                    $reader.Dispose()
+                } catch { }
+                # --- 源 B：IM 主进程新建的可见弹窗 ---
+                try {
+                    $pids = New-Object 'System.Collections.Generic.HashSet[int]'
+                    Get-Process -Name 'Weixin', 'QQ', 'TIM' -ErrorAction SilentlyContinue | ForEach-Object { [void]$pids.Add([int]$_.Id) }
+                    $cur = [WdImWin32]::VisibleWindows($pids)
+                    if ($null -ne $prevWins) {
+                        foreach ($k in $cur.Keys) {
+                            if (-not $prevWins.ContainsKey($k)) {
+                                $info = ([string]$cur[$k]) -split '\|'
+                                $pidI = $info[0]; $cls = $info[1]; $title = $info[2]; $w = 0; $h = 0
+                                try { $w = [int]$info[3]; $h = [int]$info[4] } catch { }
+                                $proc = ''
+                                try { $proc = (Get-Process -Id $pidI -ErrorAction Stop).ProcessName } catch { }
+                                if ($proc -eq 'WeChatAppEx') { continue }   # 小程序 / 内置浏览器窗口，不算消息
+                                if ($title -match '^(微信|Weixin|QQ|TIM)$') { continue }   # 主窗口
+                                if ($cls -match 'IME|WorkerW|SystemMessageWindow|PowerMessageWindow|TrayIcon|libusb|MSCTF') { continue }   # 系统辅助窗口
+                                if ($cls -eq 'Qt51514QWindowIcon' -and ($w -gt 850 -or $h -gt 640)) { continue }   # Qt 主窗口尺寸
+                                $nm = Map-ImName $proc
+                                if ($nm -and $Shared.Pending.Count -lt 100) { $Shared.Pending.Add(@{ Title = $nm; Text = '收到新消息'; Source = 'im-popup' }) | Out-Null }
+                            }
+                        }
+                    }
+                    $prevWins = $cur
+                } catch { }
+            }
+        }).AddArgument($script:NotifyShared)
+        $script:NotifyImPs = $psIm
+        [void]$psIm.BeginInvoke()
+    } catch {
+        Write-WdLog ("im watch start failed: " + $_.Exception.Message)
+        $script:NotifyImPs = $null
+    }
+    Write-WdLog 'im watcher started'
+}
+
+function Stop-WdImWatch {
+    try { if ($script:NotifyImPs) { $script:NotifyImPs.Dispose() } } catch { }
+    $script:NotifyImPs = $null
+    try { $script:NotifyShared.ImUp = $false } catch { }
 }
 
 function Reset-WdNotifyState {

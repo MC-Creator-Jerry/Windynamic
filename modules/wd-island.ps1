@@ -306,7 +306,7 @@ function Get-WdCompactExtraWidth {
     $x = 0
     try { if ([bool]$script:WdCfg.island.showSeconds) { $x += 36 } } catch { }
     $x += 17 * (Get-WdDevIconList).Count
-    try { if ((Get-WdNotifyUnread) -gt 0) { $x += 26 } } catch { }
+    $x += 26   # 常驻消息铃铛（2027.0101.1330 起始终显示，不再按未读数条件加宽）
     return $x
 }
 
@@ -583,11 +583,11 @@ function Draw-WdIslandCompact {
         $ix += 17
     }
 
-    # 右侧：电脑状态（可选消息铃铛）
+    # 右侧：电脑状态 + 常驻消息铃铛（2027.0101.1330：铃铛永远显示在最右边，
+    # 无未读=暗色，有未读=亮色 + 数字角标；点击进消息面板）
     $unread = 0
     try { $unread = Get-WdNotifyUnread } catch { }
-    $bellW = 0.0
-    if ($unread -gt 0) { $bellW = 26.0 }
+    $bellW = 26.0
     $fs = New-WdFont 10.8
     $bs = New-Object System.Drawing.SolidBrush($th.Sub)
     $st = ''
@@ -601,12 +601,14 @@ function Draw-WdIslandCompact {
     Draw-WdText $G $st $fs $bs ($ix + 2) 0 ($W - $ix - 12 - $bellW) $H 'Far' 'Center'
     $bs.Dispose(); $fs.Dispose()
 
+    $bx = $W - 36.0
+    $fi = New-WdIconFont 11
+    $bellCol = if ($unread -gt 0) { $th.Text } else { $th.Sub }
+    if ($script:IslHover -eq 'notify_bell') { $bellCol = $th.Text }
+    $bc = New-Object System.Drawing.SolidBrush($bellCol)
+    Draw-WdText $G (Get-WdGlyph 'bell') $fi $bc $bx 0 26 $H 'Center' 'Center'
+    $bc.Dispose(); $fi.Dispose()
     if ($unread -gt 0) {
-        $bx = $W - 36.0
-        $fi = New-WdIconFont 11
-        $bc = New-Object System.Drawing.SolidBrush($(if ($script:IslHover -eq 'notify_bell') { $th.Text } else { $th.Sub }))
-        Draw-WdText $G (Get-WdGlyph 'bell') $fi $bc $bx 0 26 $H 'Center' 'Center'
-        $bc.Dispose(); $fi.Dispose()
         $bd = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(239, 68, 68))
         $G.FillEllipse($bd, ($bx + 15), 7, 9, 9); $bd.Dispose()
         $fn = New-WdFont 8 'Bold'
@@ -615,8 +617,8 @@ function Draw-WdIslandCompact {
         if ($unread -gt 9) { $nTxt = '9+' }
         Draw-WdText $G $nTxt $fn $bn ($bx + 13) 5 13 12 'Center' 'Center'
         $bn.Dispose(); $fn.Dispose()
-        $script:IslButtons += @{ Id = 'notify_bell'; X = ($W - 38); Y = 0; W = 30; H = 44 }
     }
+    $script:IslButtons += @{ Id = 'notify_bell'; X = ($W - 38); Y = 0; W = 30; H = 44 }
 }
 
 function Draw-WdIslandFocus {
