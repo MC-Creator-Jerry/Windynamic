@@ -228,7 +228,7 @@ function Update-WdTrayDockLabel {
 }
 
 function Stop-WdApp {
-    # 统一退出：移除托盘图标 -> 停服务 -> 退消息循环（防止残留托盘图标 / 双实例）
+    # 统一退出：移除托盘图标 -> 停服务 -> 停定时器 -> 释放单实例互斥体 -> 退消息循环
     try { Remove-WdTray } catch { }
     try { Stop-WdMediaWatcher } catch { }
     try { Unregister-WdHotkeys } catch { }
@@ -239,5 +239,23 @@ function Stop-WdApp {
     try { Stop-WdOtp } catch { }
     try { Stop-WdNotify } catch { }
     try { Stop-WdDevStatWatcher } catch { }
+    # 停掉所有全局定时器：退出后不再空转（信号/更新轮询/冒烟）
+    foreach ($t in @($script:WdSignalTimer, $script:WdStartupCheck, $script:WdStartupPoll, $script:WdSmokeTimer)) {
+        try { if ($t) { $t.Stop(); $t.Dispose() } } catch { }
+    }
+    $script:WdSignalTimer = $null
+    $script:WdStartupCheck = $null
+    $script:WdStartupPoll = $null
+    $script:WdSmokeTimer = $null
+    # 释放单实例互斥体与唤醒事件：避免句柄泄漏，旧进程退出后新进程能立刻拿到互斥体
+    try {
+        foreach ($k in @($script:WdInstanceEvents.Keys)) {
+            try { $script:WdInstanceEvents[$k].Dispose() } catch { }
+        }
+        $script:WdInstanceEvents = @{}
+    } catch { }
+    try { if ($script:WdMutex) { $script:WdMutex.ReleaseMutex() } } catch { }
+    try { if ($script:WdMutex) { $script:WdMutex.Dispose() } } catch { }
+    $script:WdMutex = $null
     try { [System.Windows.Forms.Application]::Exit() } catch { }
 }

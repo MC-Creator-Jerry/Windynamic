@@ -357,10 +357,14 @@ Check 'dev icon reset' ((Get-WdDevIconList).Count -eq $devBaseline)
 Check 'glyph mic nonempty' ((Get-WdGlyph 'mic').Length -eq 1)
 Check 'glyph bell nonempty' ((Get-WdGlyph 'bell').Length -eq 1)
 Check 'glyph monitor nonempty' ((Get-WdGlyph 'monitor').Length -eq 1)
+# 断言不能依赖用户本机配置（settings.json 里可能开了秒显示）：先强制关闭再比较
+$secondsSaved = $false
+try { $secondsSaved = [bool]$script:WdCfg.island.showSeconds } catch { }
+$script:WdCfg.island.showSeconds = $false
 Check 'compact extra width idle baseline' ((Get-WdCompactExtraWidth) -eq (17 * $devBaseline))
 $script:WdCfg.island.showSeconds = $true
 Check 'compact extra width seconds' ((Get-WdCompactExtraWidth) -ge 36)
-$script:WdCfg.island.showSeconds = $false
+$script:WdCfg.island.showSeconds = $secondsSaved
 
 # --- theme（深浅模式）---
 $thLight = Get-WdTheme 'cyan' -Light
@@ -422,6 +426,36 @@ Check 'island frame renderer defined' ((Get-Command Update-WdIslandFrame -ErrorA
 $islandSrc = [string](Get-Content -Raw -LiteralPath (Join-Path $script:WdRoot 'modules\wd-island.ps1'))
 Check 'island uses layered frame not colorkey' ($islandSrc -notmatch 'SetKeyedAlpha' -and $islandSrc -notmatch 'SetRoundRegion' -and $islandSrc -notmatch 'Add_Paint' -and $islandSrc -match 'PushLayeredDib' -and $islandSrc -notmatch 'GetHdc\(\)' -and $islandSrc -match 'Format32bppPArgb')
 Check 'island ai input hosted separately' ($islandSrc -match 'IslAiHost' -and $islandSrc -notmatch '\$f\.Controls\.Add\(\$tb\)')
+
+# --- 第十轮优化回归：本批修复的源码级断言 ---
+$coreSrc = [string](Get-Content -Raw -LiteralPath (Join-Path $script:WdRoot 'modules\wd-core.ps1'))
+$traySrc = [string](Get-Content -Raw -LiteralPath (Join-Path $script:WdRoot 'modules\wd-tray.ps1'))
+$notifySrc = [string](Get-Content -Raw -LiteralPath (Join-Path $script:WdRoot 'modules\wd-notify.ps1'))
+$otpSrc = [string](Get-Content -Raw -LiteralPath (Join-Path $script:WdRoot 'modules\wd-otp.ps1'))
+$aiSrc = [string](Get-Content -Raw -LiteralPath (Join-Path $script:WdRoot 'modules\wd-ai.ps1'))
+$widgetsSrc = [string](Get-Content -Raw -LiteralPath (Join-Path $script:WdRoot 'modules\wd-widgets.ps1'))
+Check 'config atomic save with bak' ($coreSrc -match 'settings\.json\.bak' -and $coreSrc -match '\.tmp' -and $coreSrc -match 'config restored from')
+Check 'measure bitmap cached' ($coreSrc -match 'WdMeasureG' -and $coreSrc -notmatch 'New-Object System\.Drawing\.Bitmap\(8, 8\)\r?\n\s*\$g = ')
+Check 'exit disposes mutex and timers' ($traySrc -match 'WdMutex\.Dispose' -and $traySrc -match 'WdSignalTimer = \$null')
+Check 'notify pending capped' ($notifySrc -match 'Pending\.Count -lt 100')
+Check 'otp pending capped' ($otpSrc -match 'Pending\.Count -lt 100' -and $otpSrc -match '\(\?im\)')
+Check 'ai tool optimize gated' ($aiSrc -match 'Test-WdOptimizeEnabled')
+Check 'ai tool loop limit pre-checked' ($aiSrc -match '进入本轮前已到上限')
+Check 'widgets stop resets state' ($widgetsSrc -match 'WdgSnap = \$null')
+
+# 游戏模式 + 媒体同时激活：目标尺寸应是游戏胶囊（绘制顺序修复的对应目标断言）
+$gmSaved = $script:IslGameMode
+$cfgSaved9 = $script:WdCfg
+Reset-WdMediaState
+$script:WdCfg = @{ island = @{ mode = 'normal'; altClickWhenCovered = $false; smartFade = $true; fadeAlpha = 150; compactCycle = $true; showSeconds = $false } }
+$script:IslState = 'compact'; $script:IslGameMode = $true
+$script:WdMedia.Active = $true; $script:WdMedia.Playing = $true; $script:WdMedia.Title = '晴天'; $script:WdMedia.Artist = '周杰伦'
+Update-WdIslandTarget
+Check 'game+media target is game pill' ($script:IslTarget.W -eq 136.0 -and $script:IslTarget.H -eq 26.0)
+$script:IslGameMode = $gmSaved
+$script:WdCfg = $cfgSaved9
+Reset-WdMediaState
+[void](Update-WdIslandTarget)
 
 Write-Host ("SELFTEST_RESULT pass={0} fail={1}" -f $script:SelftestPass, $script:SelftestFail)
 $script:SelftestExit = $(if ($script:SelftestFail -eq 0) { 0 } else { 1 })

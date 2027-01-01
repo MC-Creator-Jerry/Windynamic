@@ -373,6 +373,13 @@ function Stop-WdWidgets {
     try { if ($script:WdgForm -and -not $script:WdgForm.IsDisposed) { $script:WdgForm.Close(); $script:WdgForm.Dispose() } } catch { }
     $script:WdgForm = $null
     $script:WdgGameHidden = $false
+    $script:WdgSnap = $null
+    $script:WdgDrag = $false
+    $script:WdgDragOffset = $null
+    $script:WdgLastRefresh = [DateTime]::MinValue
+    $script:WdgLastPin = [DateTime]::MinValue
+    $script:WdgLastClickAt = [DateTime]::MinValue
+    $script:WdgLastClickPt = $null
 }
 
 function Toggle-WdWidgets {

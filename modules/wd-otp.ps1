@@ -212,7 +212,7 @@ function Start-WdOtp {
                                     else { $code = $body }
                                 }
                             }
-                            if ($code) { $Shared.Pending.Add(@{ Text = $code; Source = '手机'; Note = '' }) | Out-Null }
+                            if ($code -and $Shared.Pending.Count -lt 100) { $Shared.Pending.Add(@{ Text = $code; Source = '手机'; Note = '' }) | Out-Null }
                             $out = [System.Text.Encoding]::UTF8.GetBytes('{"ok":true}')
                             $hdr = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: application/json; charset=utf-8`r`nContent-Length: " + $out.Length + "`r`nConnection: close`r`n`r`n")
                             $stream.Write($hdr, 0, $hdr.Length)
@@ -305,10 +305,15 @@ function Start-WdOtp {
                     $writer.WriteLine('A' + $n + ' LOGIN "' + $Cfg.imapUser + '" "' + $pwd + '"')
                     $resp = Read-ImapTo $reader ('A' + $n)
                     $n++
-                    if ($resp -notmatch '(?i)^\s*A' + ($n - 1) + ' OK') { throw '登录失败：检查邮箱地址与授权码（不是登录密码）' }
-                    $writer.WriteLine('A' + $n + ' SELECT INBOX'); $null = Read-ImapTo $reader ('A' + $n); $n++
+                    # 响应里 A100 之前还有 * 开头的未打标行，必须用多行模式按行匹配
+                    if ($resp -notmatch ('(?im)^\s*A' + ($n - 1) + '\s+OK')) { throw '登录失败：检查邮箱地址与授权码（不是登录密码）' }
+                    $writer.WriteLine('A' + $n + ' SELECT INBOX')
+                    $selResp = Read-ImapTo $reader ('A' + $n); $n++
+                    if ($selResp -notmatch ('(?im)^\s*A' + ($n - 1) + '\s+OK')) { throw '打开收件箱失败（SELECT INBOX 未确认）' }
                     $writer.WriteLine('A' + $n + ' SEARCH UNSEEN SINCE ' + (Get-Date).AddDays(-2).ToString('dd-MMM-yyyy', [System.Globalization.CultureInfo]::InvariantCulture))
-                    $search = Read-ImapTo $reader ('A' + $n); $n++
+                    $search = Read-ImapTo $reader ('A' + $n)
+                    if ($search -notmatch ('(?im)^\s*A' + $n + '\s+OK')) { throw '搜索邮件失败（SEARCH 未确认）' }
+                    $n++
                     $ids = @()
                     $sm = [regex]::Match($search, '(?i)^\s*SEARCH\s+([\d\s]+)')
                     if ($sm.Success) { $ids = @($sm.Groups[1].Value.Trim() -split '\s+' | Where-Object { $_ }) }
@@ -316,10 +321,12 @@ function Start-WdOtp {
                     if ($ids.Count -gt $take) { $ids = @($ids | Select-Object -Last $take) }
                     foreach ($id in $ids) {
                         $writer.WriteLine('A' + $n + ' FETCH ' + $id + ' (BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE)] BODY.PEEK[TEXT]<0.16384>)')
-                        $mail = Read-ImapTo $reader ('A' + $n); $n++
+                        $mail = Read-ImapTo $reader ('A' + $n)
+                        if ($mail -match ('(?im)^\s*A' + $n + '\s+(BAD|NO)')) { $n++; continue }   # 单封失败跳过，不影响其他
+                        $n++
                         $mail = ConvertFrom-WdMimeWords $mail
                         $mail = ConvertFrom-WdBodyB64 $mail
-                        if ($mail) { $Shared.Pending.Add(@{ Text = $mail; Source = '邮箱'; Note = '' }) | Out-Null }
+                        if ($mail -and $Shared.Pending.Count -lt 100) { $Shared.Pending.Add(@{ Text = $mail; Source = '邮箱'; Note = '' }) | Out-Null }
                         $writer.WriteLine('A' + $n + ' STORE ' + $id + ' +FLAGS (\Seen)'); $null = Read-ImapTo $reader ('A' + $n); $n++
                     }
                     try { $writer.WriteLine('A' + $n + ' LOGOUT') } catch { }

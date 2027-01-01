@@ -224,3 +224,15 @@
 根因：`Graphics.GetHdc()` 的临时 DC 不保留 per-pixel alpha（alpha 全 0），ULW 把整窗判成全透明。
 修复：`WdNative` 自带 32bpp 预乘 DIBSection（EnsureDib / CopyToDib / PushLayeredDib / DestroyDib），每帧 LockBits 原始字节 memcpy 进 DIB 再 ULW；不再调用 GetHdc。
 验证：lint OK；SelfTest 181/181；同屏截图证明新通道真实可见。
+
+---
+
+## 十四、2027-01-01 第十四轮（版本 2027.0101.1202）：自优化十轮
+
+1. 渲染：游戏+媒体绘制分支错位裁剪修复；DPI/换屏运行时跟随；ULW 失败日志防刷屏；Stop-WdIsland 状态复位补全。
+2. 网络：IMAP 登录/SELECT/SEARCH 响应多行匹配修复（此前任何能登录的邮箱都会报「登录失败」）；Pending 队列 100 条上限；消息面板显示监听状态与失败原因。
+3. AI：optimize 工具补 optimize.enabled 门控；工具调用上限判断前移。
+4. 托盘/小组件：Stop-WdApp 停全部定时器 + 释放互斥体/唤醒事件；Stop-WdWidgets 状态复位。
+5. 性能：Get-WdTextWidth 常驻测量位图。
+6. 配置：Save-WdConfig 原子写 + .bak 滚动备份；Get-WdConfig 损坏自愈。
+7. 回归：自测 190 项、渲染 25 张。

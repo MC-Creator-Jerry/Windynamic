@@ -40,6 +40,8 @@ $script:IslMediaCol = [System.Drawing.Color]::Empty   # 呼吸点颜色（媒体
 $script:IslDevSig = ''
 $script:IslNotifySig = ''
 $script:IslLastThemeCheck = [DateTime]::MinValue
+$script:IslLastDpiCheck = [DateTime]::MinValue
+$script:IslLastUlwErrAt = [DateTime]::MinValue
 $script:IslPassiveCovered = $false    # 被其他窗口压住且处于「Alt 单击才使用」的半透明被动状态
 $script:IslAltActive = $false         # 已按住 Alt 单击激活，鼠标离开前保持可用
 
@@ -266,7 +268,14 @@ function Update-WdIslandFrame {
                     }
                     $ok = [WdNative]::PushLayeredDib($h, $f.Left, $f.Top, $cw, $ch, [byte]$alpha)
                     if ($ok) { $script:IslFrames++ }
-                    else { Write-WdLog ("ulw push failed: err=" + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()) }
+                    else {
+                        # 失败日志防刷屏：动画 33ms 一帧，失败时每秒最多记一条
+                        $nowErr = [DateTime]::Now
+                        if (($nowErr - $script:IslLastUlwErrAt).TotalMilliseconds -ge 1000) {
+                            $script:IslLastUlwErrAt = $nowErr
+                            Write-WdLog ("ulw push failed: err=" + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error())
+                        }
+                    }
                 }
             } finally { $script:IslBuf.UnlockBits($bd) }
         } catch { Write-WdLog ("ulw: " + $_.Exception.Message) }
@@ -518,9 +527,14 @@ function Draw-WdIslandMiniPill {
 
 function Draw-WdIslandCompact {
     param($G, [single]$W, [single]$H)
-    if (Test-WdMediaActive) { Draw-WdIslandMediaCompact $G $W $H; return }
-    if (Test-WdIslandMiniMode) { Draw-WdIslandMiniPill $G $W $H; return }
+    # 绘制分支顺序必须与 Update-WdIslandTarget 的尺寸逻辑一致，否则会出现
+    # 「目标 136x26 游戏胶囊却画成 330 宽媒体胶囊」的错位裁剪（游戏 + 媒体同时激活时）。
+    if (Test-WdIslandMiniMode) {
+        if (Test-WdMediaActive) { Draw-WdIslandMediaCompact $G $W $H; return }
+        Draw-WdIslandMiniPill $G $W $H; return
+    }
     if ($script:IslGameMode) { Draw-WdIslandGamePill $G $W $H; return }
+    if (Test-WdMediaActive) { Draw-WdIslandMediaCompact $G $W $H; return }
     $th = $script:WdTheme
     # 呼吸点：媒体播放时取封面主色（IslMediaCol 已在 tick 里缓动），否则用主题强调色
     $dotCol = $th.Accent
@@ -1273,6 +1287,14 @@ function Draw-WdIslandNotify {
         $port = 27132
         try { $port = [int]$script:WdCfg.notify.port } catch { }
         Draw-WdText $G ('推送示例：http://127.0.0.1:' + $port + '/?title=标题&text=内容  ｜  POST {"title":"xx","text":"yy"}') $fh $bh 26 106 ($W - 52) 22 'Near' 'Near'
+        # 监听状态自检：端口被占等原因启动失败时直接告诉用户原因
+        try {
+            $upTxt = if (Get-WdNotifyHttpUp) { '本机监听：运行中（127.0.0.1:' + $port + '）' }
+                     else { '本机监听：未运行' + $(if ([string]$script:NotifyShared.LastErr) { '（' + [string]$script:NotifyShared.LastErr + '）' } else { '' }) }
+            $bhs = New-Object System.Drawing.SolidBrush($(if (Get-WdNotifyHttpUp) { $th.Good } else { $th.Danger }))
+            Draw-WdText $G $upTxt $fh $bhs 26 130 ($W - 52) 22 'Near' 'Near'
+            $bhs.Dispose()
+        } catch { }
         $bh.Dispose(); $fh.Dispose()
     } else {
         $y = 52.0
@@ -1478,6 +1500,27 @@ function Update-WdIsland {
             if ([Math]::Abs($colTgt.R - $nr) -le 2 -and [Math]::Abs($colTgt.G - $ng) -le 2 -and [Math]::Abs($colTgt.B - $nb) -le 2) { $nr = $colTgt.R; $ng = $colTgt.G; $nb = $colTgt.B }
             $script:IslMediaCol = [System.Drawing.Color]::FromArgb(255, $nr, $ng, $nb)
             $redraw = $true
+        }
+
+        # DPI / 显示器变化跟随：系统缩放或屏幕切换后 WdScale 需要重算，否则内容错位、窗口越界
+        if (($now - $script:IslLastDpiCheck).TotalSeconds -ge 5) {
+            $script:IslLastDpiCheck = $now
+            try {
+                $gg2 = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+                $ns = [Math]::Max(1.0, [Math]::Round($gg2.DpiX / 96.0, 2))
+                $gg2.Dispose()
+                if ($ns -ne $script:WdScale) {
+                    $script:WdScale = $ns
+                    $script:IslLastGeoKey = ''
+                    $script:IslLastSig = ''
+                    $script:IslBufW = 0      # 强制下一帧重建缓冲
+                    try { [WdNative]::DestroyDib() } catch { }
+                    if ($script:IslAiBox) { try { $script:IslAiBox.Font = New-WdUiFont 11.5 } catch { } }
+                    Apply-WdIslandGeometry
+                    Update-WdIslandFrame
+                    Write-WdLog ('dpi/scale changed -> ' + $ns)
+                }
+            } catch { }
         }
 
         # 深浅模式自动切换：appearance.mode = auto 时每 30 秒检查一次时段
@@ -1789,6 +1832,8 @@ function Start-WdIsland {
     $script:IslDevSig = ''
     $script:IslNotifySig = ''
     $script:IslLastThemeCheck = [DateTime]::MinValue
+    $script:IslLastDpiCheck = [DateTime]::MinValue
+    $script:IslLastUlwErrAt = [DateTime]::MinValue
     $script:IslDimTarget = 255
     $script:IslLayered = $false
     $script:IslDimDirty = $false
@@ -1855,6 +1900,21 @@ function Stop-WdIsland {
     $script:IslLastSig = ''
     $script:IslLastClipCheck = $null
     $script:IslFrames = 0
+    $script:IslToast = ''
+    $script:IslToastUntil = [DateTime]::MinValue
+    $script:IslToastW = 400.0
+    $script:IslHover = ''
+    $script:IslOutSince = $null
+    $script:IslCompactAlt = $false
+    $script:IslState = 'compact'
+    $script:IslCur = @{ W = 306.0; H = 44.0 }
+    $script:IslTarget = @{ W = 306.0; H = 44.0 }
+    $script:IslLastMediaSig = ''
+    $script:IslLastRefresh = [DateTime]::MinValue
+    $script:IslLastUlwErrAt = [DateTime]::MinValue
+    $script:IslLastFsCheck = [DateTime]::MinValue
+    $script:IslLastCoverCheck = [DateTime]::MinValue
+    $script:IslLastTopCheck = [DateTime]::MinValue
     try { if ($script:IslBufG) { $script:IslBufG.Dispose() } } catch { }
     try { if ($script:IslBuf) { $script:IslBuf.Dispose() } } catch { }
     $script:IslBufG = $null; $script:IslBuf = $null; $script:IslBufW = 0; $script:IslBufH = 0

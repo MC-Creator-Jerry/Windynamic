@@ -2,7 +2,7 @@
 
 Windows 桌面小工具（PowerShell + WinForms 单进程，零第三方依赖）：灵动岛 + 桌面小组件 + 系统优化 + AI 助手（可操作电脑 + 看屏）+ 自动更新。
 
-首次发布：2026-12-31 ｜ 版本 `2027.0101.1134` ｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
+首次发布：2026-12-31 ｜ 版本 `2027.0101.1202` ｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
 
 > ⚠ **ARM64 版本说明**：`Windynamic-arm64.zip` 是面向 Windows on ARM 的实验性构建，**未在真实 ARM64 设备上完成实机测试**，使用后果需自行承担（详见下文「ARM64 版本」）。
 
@@ -121,7 +121,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Windynamic.ps1 -SmokeTest   
 - 无多屏定位 UI（灵动岛固定在主屏，小组件仅做越界拉回）。
 - ARM64 版本未实机测试。
 
-## 本次修复（2027.0101.1134）：灵动岛不显示（GetHdc 丢 alpha → 改自有 DIB 提交）
+## 本次迭代（2027.0101.1202）：自优化十轮（bug 扫描 + 健壮性 + 性能 + 发布链路加固）
+
+1. **渲染与灵动岛（第 1 轮）**
+   - 修复「游戏 + 媒体同时激活」时目标尺寸是 136×26 游戏胶囊、绘制却走了媒体胶囊分支的错位裁剪：绘制分支顺序改为与 `Update-WdIslandTarget` 一致（mini → 媒体/迷你胶囊；标准 → 游戏 → 媒体 → 常规）。
+   - DPI / 显示器运行时变化跟随：此前 `$WdScale` 启动时定死，改系统缩放或换屏后内容错位；现在每 5 秒检查一次，变化即重建缓冲/DIB/字体并重定位。
+   - ULW 提交失败日志防刷屏（每秒最多一条）；`Stop-WdIsland` 补齐 toast/悬停/轮播/目标尺寸等 14 项残留状态复位。
+2. **网络模块（第 2 轮）**
+   - 修复 IMAP「登录失败」误判：登录确认行前有 `*` 未打标行，`^\s*A100 OK` 锚定整串开头永远不匹配 → 改多行模式按行匹配。
+   - 补 SELECT / SEARCH 未确认抛错、单封 FETCH BAD/NO 跳过；notify/otp 推送 Pending 队列加 100 条上限（服务禁用时不再无限增长）。
+   - 消息面板空态显示本机监听运行状态与失败原因（绿色运行中 / 红色未运行+原因）。
+3. **AI 模块（第 3 轮）**
+   - 修复 AI 工具 `optimize` 绕过 `optimize.enabled` 服务总开关（其他入口都门控，唯独这条路漏了）。
+   - 工具调用上限判断前移到本轮执行前（防止模型反复申请工具调用拖住界面），原循环后判断保留为兜底。
+4. **小组件 / 托盘（第 4-5 轮）**
+   - `Stop-WdWidgets` 补齐快照/拖动/点击等 7 项状态复位。
+   - `Stop-WdApp` 退出时停掉全部全局定时器（信号/更新轮询/冒烟）、释放唤醒事件与单实例互斥体（旧进程退出后新进程立刻能拿到互斥体）。
+5. **性能（第 6 轮）**：`Get-WdTextWidth` 复用常驻测量位图（此前每帧新建/销毁 GDI 对象）。
+6. **配置健壮性（第 7 轮）**：`Save-WdConfig` 原子写（临时文件 + 替换，断电不留半截 JSON）+ 保存前滚动备份 `.bak`；`Get-WdConfig` 读取失败自动从 `.bak` 恢复并把损坏文件改名 `.bad` 留证。
+7. **回归防护（第 9 轮）**：新增 10 项自测断言（原子写/自愈、互斥体释放、Pending 上限、IMAP 多行匹配、AI 门控、工具上限前移、小组件复位、游戏+媒体目标尺寸）与 2 张渲染用例（`island_game_media.png` 等）。
+8. **验证**：lint 通过；`-SelfTest` 190/190（+9）；离屏渲染 25 张（+1）。发布链路同版核验：GitHub Release 两个 zip 无 `config/settings.json`，产品站与小蓝页版本号同步。
+
+## 历史修复（2027.0101.1134）：灵动岛不显示（GetHdc 丢 alpha → 改自有 DIB 提交）
 
 上一版把渲染换成 `UpdateLayeredWindow` 后，`UpdateLayeredWindow` 返回成功、帧计数也在涨，但灵动岛上屏完全透明（窗口 Visible=True，屏幕上看不到）。
 

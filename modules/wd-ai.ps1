@@ -674,6 +674,10 @@ function Invoke-WdAiTool {
                 $act = ([string]$a['action']).ToLowerInvariant()
                 switch ($act) {
                     'optimize' {
+                        # 与面板/托盘/热键入口一致：服务被禁用时不执行
+                        if ((Get-Command Test-WdOptimizeEnabled -ErrorAction SilentlyContinue) -and -not (Test-WdOptimizeEnabled)) {
+                            return (New-WdAiToolResult $false '系统优化服务已禁用：设置 → 系统优化 → 启用')
+                        }
                         $r = Invoke-WdOptimize
                         $tfiles = [int]$r.TempFiles + [int]$r.BrowserFiles + [int]$r.ThumbFiles
                         $tmb = [double]$r.TempMB + [double]$r.BrowserMB + [double]$r.ThumbMB
@@ -737,10 +741,24 @@ function Update-WdAiWork {
         $toolCallsJson = @()
         foreach ($tc in $calls) { $toolCallsJson += @{ id = [string]$tc.id; type = 'function'; function = @{ name = [string]$tc.name; arguments = [string]$tc.arguments } } }
         [void]$script:AiHistory.Add(@{ role = 'assistant'; content = [string]$r.text; tool_calls = $toolCallsJson })
-        $script:AiToolRound++
         $script:AiPendingImage = ''
         $maxRounds = 4
         try { $maxRounds = [Math]::Max(1, [int]$script:WdCfg.ai.maxToolRounds) } catch { }
+        if ($script:AiToolRound -ge $maxRounds) {
+            # 进入本轮前已到上限：不再执行工具，直接收尾（防止模型反复申请工具调用拖住界面）
+            $script:AiBusy = $false
+            $script:AiActivity = ''
+            $final = '已达到单次提问的工具调用上限（' + $maxRounds + ' 轮），先停在这里。可以继续追问。'
+            [void]$script:AiHistory.Add(@{ role = 'assistant'; content = $final })
+            $script:AiAnswer = $final
+            $script:AiRound++
+            Add-WdAiHistoryMessage 'assistant' $final
+            Set-WdAiInputsEnabled $true
+            Update-WdAiGlowMode
+            Invalidate-WdAiViews
+            return $true
+        }
+        $script:AiToolRound++
         foreach ($tc in $calls) {
             $tname = [string]$tc.name
             $argText = [string]$tc.arguments

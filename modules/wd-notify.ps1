@@ -164,7 +164,7 @@ function Start-WdNotify {
                             if ($ms.Success) { $src = $ms.Groups[1].Value }
                             if (-not $text -and -not $title) { $text = $body }
                         }
-                        if ($title -or $text) { $Shared.Pending.Add(@{ Title = $title; Text = $text; Source = $src }) | Out-Null }
+                        if (($title -or $text) -and $Shared.Pending.Count -lt 100) { $Shared.Pending.Add(@{ Title = $title; Text = $text; Source = $src }) | Out-Null }
                         $out = [System.Text.Encoding]::UTF8.GetBytes('{"ok":true}')
                         $hdr = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: application/json; charset=utf-8`r`nContent-Length: " + $out.Length + "`r`nConnection: close`r`n`r`n")
                         $stream.Write($hdr, 0, $hdr.Length)

@@ -107,9 +107,14 @@ $script:AiQuestion = '帮我写一段元旦祝福文案，简短一点'
 $script:AiAnswer = '元旦快乐！新的一年，愿你所行皆坦途，所求皆如愿。把 2026 的遗憾翻篇，2027 继续闪闪发光。'
 $script:AiRound = 2
 
-# 游戏模式小胶囊
+# 游戏模式小胶囊（含游戏+媒体同时激活：绘制顺序修复后应画游戏胶囊而不是媒体胶囊）
 $script:IslGameMode = $true
+Reset-WdMediaState
 Render-State 'compact' 136 26 'island_game_pill.png'
+$script:WdMedia.Active = $true; $script:WdMedia.Playing = $true
+$script:WdMedia.Title = '一路向北'; $script:WdMedia.Artist = '周杰伦'
+Render-State 'compact' 136 26 'island_game_media.png'
+Reset-WdMediaState
 $script:IslGameMode = $false
 
 # 底部 AI 窗口（聊天 / 欢迎 / 历史）

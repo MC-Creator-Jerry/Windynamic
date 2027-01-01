@@ -3,7 +3,7 @@
 
 if (-not $script:WdRoot) { $script:WdRoot = Split-Path -Parent $PSScriptRoot }
 
-$script:WdVersion = '2027.0101.1134'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
+$script:WdVersion = '2027.0101.1202'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
 $script:WdLogFile = Join-Path $script:WdRoot 'logs\windynamic.log'
 
 # ---------- logging ----------
@@ -175,24 +175,51 @@ function Get-WdDefaultConfig {
 function Get-WdConfig {
     $cfg = Get-WdDefaultConfig
     $path = Join-Path $script:WdRoot 'config\settings.json'
+    $bak = $path + '.bak'
     if (Test-Path -LiteralPath $path) {
         try {
             $raw = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
             $cfg = Merge-WdConfig $cfg (ConvertTo-WdHashtable $raw)
         } catch {
+            # 主配置损坏：尝试从 .bak 恢复（上一次成功保存的副本），并把损坏文件改名留证
             Write-WdLog ("config read failed: " + $_.Exception.Message)
+            if (Test-Path -LiteralPath $bak) {
+                try {
+                    $raw2 = Get-Content -LiteralPath $bak -Raw -Encoding UTF8 | ConvertFrom-Json
+                    $cfg = Merge-WdConfig $cfg (ConvertTo-WdHashtable $raw2)
+                    try {
+                        $bad = $path + '.bad'
+                        if (Test-Path -LiteralPath $bad) { Remove-Item -LiteralPath $bad -Force -ErrorAction SilentlyContinue }
+                        Move-Item -LiteralPath $path -Destination $bad -Force
+                        Copy-Item -LiteralPath $bak -Destination $path -Force
+                        Write-WdLog 'config restored from settings.json.bak'
+                    } catch { }
+                } catch {
+                    Write-WdLog ("config bak restore failed: " + $_.Exception.Message)
+                }
+            }
         }
     }
     return $cfg
 }
 
 function Save-WdConfig {
+    # 原子写：先写临时文件再替换，进程被杀/断电不会留下半截 JSON；
+    # 保存成功前把旧文件复制为 .bak，供读取失败时自愈。
     param([hashtable]$Config)
     $path = Join-Path $script:WdRoot 'config\settings.json'
     $dir = Split-Path -Parent $path
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $json = $Config | ConvertTo-Json -Depth 8
-    Set-Content -LiteralPath $path -Value $json -Encoding UTF8
+    $tmp = $path + '.tmp'
+    Set-Content -LiteralPath $tmp -Value $json -Encoding UTF8
+    try {
+        if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination ($path + '.bak') -Force }
+        Move-Item -LiteralPath $tmp -Destination $path -Force
+    } catch {
+        try { if (Test-Path -LiteralPath $tmp) { Move-Item -LiteralPath $tmp -Destination $path -Force } } catch { }
+        throw
+    }
 }
 
 # ---------- AI presets ----------
@@ -334,14 +361,18 @@ function New-WdUiFont {
     }
 }
 
+$script:WdMeasureG = $null
+$script:WdMeasureBmp = $null
 function Get-WdTextWidth {
+    # 每次新建 Bitmap/Graphics 会在动画帧里制造大量 GDI 分配；改为复用一个 8x8 测量位图
     param([string]$Text, [single]$Size = 12, [string]$Style = 'Regular')
     try {
-        $bmp = New-Object System.Drawing.Bitmap(8, 8)
-        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        if (-not $script:WdMeasureG) {
+            $script:WdMeasureBmp = New-Object System.Drawing.Bitmap(8, 8)
+            $script:WdMeasureG = [System.Drawing.Graphics]::FromImage($script:WdMeasureBmp)
+        }
         $f = New-WdFont $Size $Style
-        $w = $g.MeasureString($Text, $f).Width
-        $f.Dispose(); $g.Dispose(); $bmp.Dispose()
+        try { $w = $script:WdMeasureG.MeasureString([string]$Text, $f).Width } finally { $f.Dispose() }
         return [double]$w
     } catch { return 0.0 }
 }
