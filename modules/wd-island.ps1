@@ -730,13 +730,11 @@ function Draw-WdIslandPanel {
     }
     $by = $y + 12.0
 
-    $focusLabel = if ($script:WdFocus.Active) { '结束专注' } else { '专注' }
-    $unread = 0
-    try { $unread = Get-WdNotifyUnread } catch { }
-    $notifyLabel = if ($unread -gt 0) { ('消息 ' + $unread) } else { '消息' }
+    # 按钮口径（2027.0101.1312）：全部压成 2 字以内、去掉「收起」——鼠标离开展开区域自动缩回，不再需要手动收起
+    $focusLabel = if ($script:WdFocus.Active) { '结束' } else { '专注' }
     $labels = @(
-        @('ai', 'AI 助手'), @('opt', '一键优化'), @('focus', $focusLabel),
-        @('notify', $notifyLabel), @('otp', '验证码'), @('settings', '设置'), @('update', '更新'), @('collapse', '收起')
+        @('ai', 'AI'), @('opt', '优化'), @('focus', $focusLabel),
+        @('notify', '消息'), @('otp', '验证'), @('settings', '设置'), @('update', '更新')
     )
     $n = $labels.Count
     $gap = 6.0; $x0 = 20.0

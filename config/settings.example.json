@@ -14,7 +14,7 @@
   "island": {
     "topMargin": 10,
     "enabled": true,
-    "autoCollapseMs": 1200,
+    "autoCollapseMs": 200,
     "position": "top",
     "mode": "normal",
     "autoHideFullscreen": true,

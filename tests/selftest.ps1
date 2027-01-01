@@ -446,6 +446,10 @@ Check 'widgets stop resets state' ($widgetsSrc -match 'WdgSnap = \$null')
 Check 'cover check is z-order aware' ($coreSrc -match 'hw == ownHwnd\) return false')
 Check 'cover calls pass own hwnd' (([regex]::Matches($islandSrc, '\[uint32\]\$PID, \$f\.Handle\)')).Count -eq 2)
 Check 'panel header drops cpu/mem chips' ($islandSrc -notmatch 'chipW = 104' -and $islandSrc -match '22 12 260 38')
+# 2027.0101.1312（测试版）：去掉收起按钮 + 鼠标离开自动缩回 + 按钮 2 字化
+Check 'panel drops collapse button' ($islandSrc -notmatch "'collapse', '收起'")
+Check 'panel buttons two-char labels' ($islandSrc -match "@\('ai', 'AI'\)" -and $islandSrc -match "@\('opt', '优化'\)" -and $islandSrc -match "@\('otp', '验证'\)" -and $islandSrc -match "@\('notify', '消息'\)")
+Check 'auto collapse default 200ms' ($coreSrc -match 'autoCollapseMs = 200' -and $islandSrc -notmatch 'autoCollapseMs\) -gt 1200')
 
 # 游戏模式 + 媒体同时激活：目标尺寸应是游戏胶囊（绘制顺序修复的对应目标断言）
 $gmSaved = $script:IslGameMode

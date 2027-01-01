@@ -1,5 +1,6 @@
 ﻿{
-  "version": "2027.0101.1218",
+  "version": "2027.0101.1312",
+  "channel": "beta",
   "since": "2026-12-31",
   "repo": "MC-Creator-Jerry/Windynamic",
   "releaseAsset": "Windynamic.zip",

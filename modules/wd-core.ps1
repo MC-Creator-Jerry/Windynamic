@@ -3,7 +3,7 @@
 
 if (-not $script:WdRoot) { $script:WdRoot = Split-Path -Parent $PSScriptRoot }
 
-$script:WdVersion = '2027.0101.1218'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
+$script:WdVersion = '2027.0101.1312'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
 $script:WdLogFile = Join-Path $script:WdRoot 'logs\windynamic.log'
 
 # ---------- logging ----------
@@ -85,7 +85,7 @@ function Get-WdDefaultConfig {
             topMargin = 10
             position = 'top'              # top | bottom
             mode = 'normal'               # normal 标准 | mini 小灵动岛（不显示时间/系统状态，仅播放媒体与来消息时展开）
-            autoCollapseMs = 1200
+            autoCollapseMs = 200          # 鼠标离开展开区域 200ms 自动缩回（用户口径：离开即缩回，不再设收起按钮）
             compactCycle = $true          # 收起态在 CPU/内存 与 网速 之间轮播
             autoHideFullscreen = $true    # 全屏应用（游戏/视频）时自动收起为顶部小胶囊，并隐藏小组件
             smartFade = $true             # 收起态胶囊被其他窗口遮挡时自动变半透明

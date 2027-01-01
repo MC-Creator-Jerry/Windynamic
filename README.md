@@ -2,7 +2,7 @@
 
 Windows 桌面小工具（PowerShell + WinForms 单进程，零第三方依赖）：灵动岛 + 桌面小组件 + 系统优化 + AI 助手（可操作电脑 + 看屏）+ 自动更新。
 
-首次发布：2026-12-31 ｜ 版本 `2027.0101.1218` ｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
+首次发布：2026-12-31 ｜ 版本 `2027.0101.1312`（测试版 Beta，稳定版见 Release 列表）｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
 
 > ⚠ **ARM64 版本说明**：`Windynamic-arm64.zip` 是面向 Windows on ARM 的实验性构建，**未在真实 ARM64 设备上完成实机测试**，使用后果需自行承担（详见下文「ARM64 版本」）。
 
@@ -121,7 +121,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Windynamic.ps1 -SmokeTest   
 - 无多屏定位 UI（灵动岛固定在主屏，小组件仅做越界拉回）。
 - ARM64 版本未实机测试。
 
-## 本次迭代（2027.0101.1218）：用户反馈三连修
+## 版本线（2027.0101.1312 起）
+
+- **稳定版**：正式 Release（`prerelease=false`），`/releases/latest` 自动更新推送给所有用户。
+- **测试版**：`WD_PRERELEASE=1 python tools/github_publish.py` 发布为 pre-release（Beta），自动更新不推送，需手动下载尝鲜；验证无误后合入下一个稳定版。
+- `version.json` 的 `channel` 字段标记当前包属于哪条线（`stable` / `beta`）。
+
+## 本次迭代（2027.0101.1312 · 测试版）：交互两连改
+
+1. **去掉「收起」按钮**：鼠标离开展开区域约 0.2 秒自动缩回原大小（此前延迟 1.2 秒且有收起按钮）；`autoCollapseMs` 默认值 1200 → 200。
+2. **按钮全部压成 2 字以内**：AI 助手→**AI**、一键优化→**优化**、验证码→**验证**，专注激活时显示**结束**；面板按钮 8 → 7 个，每个按钮更宽、不再出现「AI...」式截断。
+
+**验证**：lint 通过；`-SelfTest` 196/196（+3：收起按钮移除、2 字按钮文案、自动缩回 200ms）；离屏渲染 25 张。
+
+## 上一轮（2027.0101.1218 · 稳定版）：用户反馈三连修
 
 1. **面板时间截断**：展开面板时钟区域 168px 太窄，开秒显示时「12:14:35」被截成「12:14...」；区域加宽到 260px，不再截断。
 2. **CPU/内存重复显示**：面板头部右上角的两张指标卡（CPU / 内存）与下方进度条完全重复，按用户口径整块移除；右上角只保留「已运行」时长。
