@@ -442,6 +442,10 @@ Check 'otp pending capped' ($otpSrc -match 'Pending\.Count -lt 100' -and $otpSrc
 Check 'ai tool optimize gated' ($aiSrc -match 'Test-WdOptimizeEnabled')
 Check 'ai tool loop limit pre-checked' ($aiSrc -match '进入本轮前已到上限')
 Check 'widgets stop resets state' ($widgetsSrc -match 'WdgSnap = \$null')
+# 2027.0101.1218：遮挡判定按 z 序（岛下面的窗口不算遮挡）+ 面板头部去掉重复的 CPU/内存指标卡、时间区加宽
+Check 'cover check is z-order aware' ($coreSrc -match 'hw == ownHwnd\) return false')
+Check 'cover calls pass own hwnd' (([regex]::Matches($islandSrc, '\[uint32\]\$PID, \$f\.Handle\)')).Count -eq 2)
+Check 'panel header drops cpu/mem chips' ($islandSrc -notmatch 'chipW = 104' -and $islandSrc -match '22 12 260 38')
 
 # 游戏模式 + 媒体同时激活：目标尺寸应是游戏胶囊（绘制顺序修复的对应目标断言）
 $gmSaved = $script:IslGameMode

@@ -1,4 +1,4 @@
-# Windynamic 同款软件对比（2026-12-31）
+﻿# Windynamic 同款软件对比（2026-12-31）
 
 调研对象（Windows 端的"灵动岛 / 桌面小组件 / 系统优化 / AI 助手"代表产品）：
 岛仔 Daozai、Smart Notch、NotchPixel、Aronea、ClassIsland（灵动岛类）；Rainmeter、TrafficMonitor（桌面小组件/监控类）；Microsoft PC Manager 微软电脑管家（系统优化类）。
@@ -224,6 +224,15 @@
 根因：`Graphics.GetHdc()` 的临时 DC 不保留 per-pixel alpha（alpha 全 0），ULW 把整窗判成全透明。
 修复：`WdNative` 自带 32bpp 预乘 DIBSection（EnsureDib / CopyToDib / PushLayeredDib / DestroyDib），每帧 LockBits 原始字节 memcpy 进 DIB 再 ULW；不再调用 GetHdc。
 验证：lint OK；SelfTest 181/181；同屏截图证明新通道真实可见。
+
+---
+
+## 十五、2027-01-01（版本 2027.0101.1218）：用户反馈三连修
+
+1. 面板时间截断修复：时钟区域 168px → 260px，开秒显示不再被截成「12:14...」。
+2. 面板头部 CPU/内存指标卡移除（与下方进度条重复），右上角只留「已运行」。
+3. 半透明岛吞点击根因修复：IsCoveredByOtherApp 不看 z-order，岛置顶压在浏览器上反被误判「被遮挡」→ 半透明 + 吞点击。改为 EnumWindows 枚举到自身窗口即停，自身以下不算遮挡；半透明态只出现在真被压住时，点击自然落到上层窗口。
+4. 回归：自测 194 项（+4）、渲染 25 张。
 
 ---
 

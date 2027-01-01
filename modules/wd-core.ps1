@@ -3,7 +3,7 @@
 
 if (-not $script:WdRoot) { $script:WdRoot = Split-Path -Parent $PSScriptRoot }
 
-$script:WdVersion = '2027.0101.1202'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
+$script:WdVersion = '2027.0101.1218'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
 $script:WdLogFile = Join-Path $script:WdRoot 'logs\windynamic.log'
 
 # ---------- logging ----------
@@ -639,7 +639,11 @@ public static class WdNative {
         return IsFullscreenWindow(h, exclude);
     }
     // 灵动岛收起态采样点上是否压着其他程序的可见窗口（用于自动半透明）
-    public static bool IsCoveredByOtherApp(int x1, int y1, int x2, int y2, uint ownPid) {
+    // ownHwnd：灵动岛自身窗口句柄。EnumWindows 按 z 序自顶向下枚举，遇到自身即停 ——
+    // 自身以下的窗口（如被岛压住的浏览器）不算遮挡。修复：此前不看 z 序，
+    // 岛明明置顶压在浏览器上面，却因浏览器矩形盖住采样点被误判「被遮挡」→ 岛变半透明
+    // 还吞掉点击，下面的窗口不按 Alt 点不到。
+    public static bool IsCoveredByOtherApp(int x1, int y1, int x2, int y2, uint ownPid, IntPtr ownHwnd) {
         int w = x2 - x1, h = y2 - y1;
         if (w <= 0 || h <= 0) return false;
         int cx = x1 + w / 2;
@@ -651,6 +655,7 @@ public static class WdNative {
         int[] pts = new int[] { cx, cy, lx, cy, rx, cy, cx, ty, cx, by };
         bool covered = false;
         EnumWindows(delegate(IntPtr hw, IntPtr lp) {
+            if (ownHwnd != IntPtr.Zero && hw == ownHwnd) return false; // 枚举到自身即停：之下的窗口都压不住自己
             uint pid;
             GetWindowThreadProcessId(hw, out pid);
             if (pid == ownPid) return true;

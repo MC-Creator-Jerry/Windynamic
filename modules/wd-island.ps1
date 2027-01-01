@@ -656,10 +656,11 @@ function Draw-WdIslandPanel {
     $gb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(200, $th.Accent.R, $th.Accent.G, $th.Accent.B))
     $G.FillPath($gb, $gp); $gb.Dispose(); $gp.Dispose()
 
-    # 时钟 + 日期
+    # 时钟 + 日期（宽度放大到 260：开秒显示时不再被截断成「12:14...」；右侧不再画 CPU/内存指标卡，
+    # 避免与下方进度条重复显示 —— 用户口径：上面的两个卡不要）
     $fd = New-WdFont 30 'Bold'
     $bt = New-Object System.Drawing.SolidBrush($th.Text)
-    Draw-WdText $G $script:IslTime $fd $bt 22 12 168 38 'Near' 'Center'
+    Draw-WdText $G $script:IslTime $fd $bt 22 12 260 38 'Near' 'Center'
     $bt.Dispose(); $fd.Dispose()
 
     $fsub = New-WdFont 11.5
@@ -674,29 +675,12 @@ function Draw-WdIslandPanel {
     }
     $bs.Dispose(); $fsub.Dispose()
 
-    # 右侧指标卡：CPU / 内存 + 已运行
+    # 右上角只保留「已运行」（CPU/内存指标卡已移除：与下方进度条重复）
     if ($snap) {
-        $chipW = 104.0; $chipH = 44.0; $chipY = 13.0
-        $cx1 = $W - 20.0 - $chipW * 2 - 8.0
-        $cx2 = $W - 20.0 - $chipW
-        $cards = @(
-            @{ X = $cx1; Label = 'CPU'; Val = ([string]$snap.CpuPct + '%'); Color = $th.Accent },
-            @{ X = $cx2; Label = '内存'; Val = ([string]$snap.MemPct + '%'); Color = $th.Accent2 }
-        )
         $fcl = New-WdFont 9.5
-        $fcv = New-WdFont 16 'Bold'
-        foreach ($c in $cards) {
-            Draw-WdCard $G $c.X $chipY $chipW $chipH 12.0 $th.Card $th.Border 110
-            $lb = New-Object System.Drawing.SolidBrush($th.Sub)
-            Draw-WdText $G $c.Label $fcl $lb ($c.X + 12) ($chipY + 4) ($chipW - 20) 14 'Near' 'Center'
-            $lb.Dispose()
-            $vb = New-Object System.Drawing.SolidBrush($c.Color)
-            Draw-WdText $G $c.Val $fcv $vb ($c.X + 12) ($chipY + 17) ($chipW - 20) 24 'Near' 'Center'
-            $vb.Dispose()
-        }
         $fb = New-Object System.Drawing.SolidBrush($th.Sub)
-        Draw-WdText $G ('已运行 ' + $snap.UptimeText) $fcl $fb ($W - 240) 62 220 16 'Far' 'Center'
-        $fb.Dispose(); $fcl.Dispose(); $fcv.Dispose()
+        Draw-WdText $G ('已运行 ' + $snap.UptimeText) $fcl $fb ($W - 240) 16 220 16 'Far' 'Center'
+        $fb.Dispose(); $fcl.Dispose()
     }
 
     $y = 86.0
@@ -1633,7 +1617,7 @@ function Update-WdIsland {
                     if ($altCover) {
                         # Alt 模式：遮挡判定与鼠标位置无关；Alt 单击激活后（鼠标在胶囊上）保持不透明
                         $b = $vr
-                        $covered = [WdNative]::IsCoveredByOtherApp($b.Left, $b.Top, $b.Right, $b.Bottom, [uint32]$PID)
+                        $covered = [WdNative]::IsCoveredByOtherApp($b.Left, $b.Top, $b.Right, $b.Bottom, [uint32]$PID, $f.Handle)
                         if ($covered) {
                             if ($script:IslAltActive -and $cursorIn) {
                                 $tgt = 255
@@ -1648,7 +1632,7 @@ function Update-WdIsland {
                         }
                     } elseif (-not $cursorIn) {
                         $b = $vr
-                        $covered = [WdNative]::IsCoveredByOtherApp($b.Left, $b.Top, $b.Right, $b.Bottom, [uint32]$PID)
+                        $covered = [WdNative]::IsCoveredByOtherApp($b.Left, $b.Top, $b.Right, $b.Bottom, [uint32]$PID, $f.Handle)
                         if ($covered) {
                             $tgt = [int]$script:WdCfg.island.fadeAlpha
                             if ($tgt -lt 60) { $tgt = 60 }
