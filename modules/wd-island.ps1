@@ -52,9 +52,10 @@ $script:IslWMini = 120.0              # 小灵动岛：不显示时间/系统状
 $script:IslHMini = 32.0
 $script:IslWFocus = 200.0
 $script:IslWToast = 400.0
-$script:IslWPanel = 480.0
-$script:IslHPanelBase = 258.0
-$script:IslHPanelMedia = 288.0
+$script:IslWPanel = 600.0
+$script:IslHPanelBase = 356.0
+$script:IslHPanelMedia = 356.0
+$script:IslAiPlaceholder = '在此输入你的问题或需求'
 $script:IslWAi = 480.0
 $script:IslHAi = 402.0
 # 固定窗口尺寸（所有状态的最大值；动画只重绘 + 逐像素透明（UpdateLayeredWindow），不 resize 窗口、不改 Region）
@@ -178,12 +179,15 @@ function Update-WdIslandChildren {
     $hf = $script:IslAiHost
     $tb = $script:IslAiBox
     if (-not $tb -or -not $hf) { return }
-    if ($script:IslState -eq 'ai') {
+    if ($script:IslState -eq 'ai' -or $script:IslState -eq 'panel') {
         $s = $script:WdScale
         $W = $script:IslCur.W
         $H = $script:IslCur.H
-        # 与自绘输入槽对齐：槽 (22, H-98, W-124, 42)，文本框内缩 12 / 6；(34, H-92, W-148, 30) 逻辑像素
-        $lx = 34.0; $ly = $H - 92.0; $lw = $W - 148.0; $lh = 30.0
+        # 与自绘输入槽对齐：AI 态槽 (22, H-98, W-124, 42)；面板态底部 AI 搜索槽 (20, H-56, W-108, 42)
+        $wellY = if ($script:IslState -eq 'ai') { $H - 98.0 } else { $H - 56.0 }
+        if ($script:IslState -eq 'ai') { $lx = 34.0; $lw = $W - 148.0 }
+        else { $lx = 52.0; $lw = $W - 174.0 }
+        $ly = $wellY + 6.0; $lh = 30.0
         if ($lw -lt 40.0) { $lw = 40.0 }
         $px = $f.Left + [int]$script:IslOffX + [int][Math]::Round($lx * $s)
         $py = $f.Top + [int]$script:IslOffY + [int][Math]::Round($ly * $s)
@@ -647,7 +651,44 @@ function Draw-WdIslandToast {
     $bt.Dispose(); $f.Dispose()
 }
 
+# 面板消息源：本机推送 + Windows 通知中心快照（按 标题|正文 去重，最新在前）
+function Get-WdPanelMessages {
+    $list = New-Object System.Collections.ArrayList
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]'
+    try {
+        foreach ($it in (Get-WdNotifyItems)) {
+            $k = ([string]$it.Title + '|' + [string]$it.Text)
+            if ($seen.Add($k)) { [void]$list.Add($it) }
+        }
+    } catch { }
+    try {
+        foreach ($it in (Get-WdCenterItems)) {
+            $k = ([string]$it.App + '|' + [string]$it.Text)
+            if ($seen.Add($k)) {
+                [void]$list.Add(@{ Title = [string]$it.App; Text = [string]$it.Text; Source = '通知中心'; Time = $it.Time; Read = $false })
+            }
+        }
+    } catch { }
+    return ,@($list)
+}
+
+function Copy-WdPanelMessage {
+    param([int]$Index)
+    $items = Get-WdPanelMessages
+    if ($Index -lt 0 -or $Index -ge $items.Count) { return $false }
+    try {
+        $it = $items[$Index]
+        $txt = [string]$it.Text
+        if (-not $txt) { $txt = [string]$it.Title }
+        [System.Windows.Forms.Clipboard]::SetText($txt)
+        Show-WdToast '已复制消息内容' 1600
+        return $true
+    } catch { return $false }
+}
+
 function Draw-WdIslandPanel {
+    # 布局（2027.0101.1400 用户图示）：上方时钟/系统状态+快捷按钮；
+    # 中部左侧播放器、右侧消息（Windows 通知中心全量）；正下方 AI 搜索框。
     param($G, [single]$W, [single]$H)
     $th = $script:WdTheme
     $snap = $script:IslSnap
@@ -658,13 +699,11 @@ function Draw-WdIslandPanel {
     $gb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(200, $th.Accent.R, $th.Accent.G, $th.Accent.B))
     $G.FillPath($gb, $gp); $gb.Dispose(); $gp.Dispose()
 
-    # 时钟 + 日期（宽度放大到 260：开秒显示时不再被截断成「12:14...」；右侧不再画 CPU/内存指标卡，
-    # 避免与下方进度条重复显示 —— 用户口径：上面的两个卡不要）
+    # 左上：时钟 + 日期 + 已运行（时钟区 200px，开秒显示不截断）
     $fd = New-WdFont 30 'Bold'
     $bt = New-Object System.Drawing.SolidBrush($th.Text)
-    Draw-WdText $G $script:IslTime $fd $bt 22 12 260 38 'Near' 'Center'
+    Draw-WdText $G $script:IslTime $fd $bt 20 10 200 38 'Near' 'Center'
     $bt.Dispose(); $fd.Dispose()
-
     $fsub = New-WdFont 11.5
     $bs = New-Object System.Drawing.SolidBrush($th.Sub)
     if ($snap) {
@@ -673,70 +712,46 @@ function Draw-WdIslandPanel {
             if ($snap.BatteryCharging) { $dateLine += (' · 充电 ' + $snap.BatteryPct + '%') }
             else { $dateLine += (' · 电池 ' + $snap.BatteryPct + '%') }
         }
-        Draw-WdText $G $dateLine $fsub $bs 24 51 196 18 'Near' 'Center'
+        Draw-WdText $G $dateLine $fsub $bs 22 46 196 18 'Near' 'Center'
+        Draw-WdText $G ('已运行 ' + $snap.UptimeText) $fsub $bs 22 64 196 16 'Near' 'Center'
     }
     $bs.Dispose(); $fsub.Dispose()
 
-    # 右上角只保留「已运行」（CPU/内存指标卡已移除：与下方进度条重复）
-    if ($snap) {
-        $fcl = New-WdFont 9.5
-        $fb = New-Object System.Drawing.SolidBrush($th.Sub)
-        Draw-WdText $G ('已运行 ' + $snap.UptimeText) $fcl $fb ($W - 240) 16 220 16 'Far' 'Center'
-        $fb.Dispose(); $fcl.Dispose()
-    }
-
-    $y = 86.0
-    if ($hasMedia) {
-        Draw-WdCard $G 20 74 ($W - 40.0) 34 12.0 $th.Card $th.Border 100
-        $fi = New-WdIconFont 10
-        $bm = New-Object System.Drawing.SolidBrush($th.Accent)
-        Draw-WdText $G (Get-WdGlyph 'music') $fi $bm 32 74 18 34 'Near' 'Center'
-        $bm.Dispose(); $fi.Dispose()
-        $fm = New-WdFont 11.5
-        $bmt = New-Object System.Drawing.SolidBrush($th.Text)
-        Draw-WdText $G (Get-WdMediaLabel) $fm $bmt 52 74 ($W - 52 - 132) 34 'Near' 'Center'
-        $bmt.Dispose(); $fm.Dispose()
-        $glyph = if ($script:WdMedia.Playing) { Get-WdGlyph 'pause' } else { Get-WdGlyph 'play' }
-        Draw-WdIconButton $G ($W - 122) 77 32 28 (Get-WdGlyph 'prev') 'media_prev' ($script:IslHover -eq 'media_prev')
-        Draw-WdIconButton $G ($W - 88) 77 32 28 $glyph 'media_toggle' ($script:IslHover -eq 'media_toggle')
-        Draw-WdIconButton $G ($W - 54) 77 32 28 (Get-WdGlyph 'next') 'media_next' ($script:IslHover -eq 'media_next')
-        $y = 116.0
-    }
-
+    # 右上：三列紧凑系统状态 + 网速
     if ($snap) {
         $rows = @(
             @{ Label = 'CPU';  Pct = [int]$snap.CpuPct;  A = $th.Accent;  B = $th.Accent2 },
             @{ Label = '内存'; Pct = [int]$snap.MemPct;  A = $th.Accent2; B = $th.Accent },
             @{ Label = '磁盘'; Pct = [int]$snap.DiskPct; A = $th.Good;    B = $th.Accent }
         )
-        $fl = New-WdFont 11.5
-        $fv = New-WdFont 11.5 'Bold'
-        foreach ($r in $rows) {
+        $colW = ($W - 232.0 - 20.0 - 20.0) / 3.0
+        $fl = New-WdFont 10.5
+        $fv = New-WdFont 10.5 'Bold'
+        for ($i = 0; $i -lt $rows.Count; $i++) {
+            $r = $rows[$i]
+            $cx = 232.0 + $i * ($colW + 10.0)
             $lb = New-Object System.Drawing.SolidBrush($th.Sub)
-            Draw-WdText $G $r.Label $fl $lb 24 $y 44 20 'Near' 'Center'
+            Draw-WdText $G $r.Label $fl $lb $cx 12 44 18 'Near' 'Center'
             $lb.Dispose()
-            Draw-WdGradBar $G 72 ($y + 6.5) ($W - 72 - 70) 7.0 ([int]$r.Pct) $r.A $r.B
             $vb = New-Object System.Drawing.SolidBrush($th.Text)
-            Draw-WdText $G ([string]$r.Pct + '%') $fv $vb ($W - 66) $y 42 20 'Far' 'Center'
+            Draw-WdText $G ([string]$r.Pct + '%') $fv $vb ($cx + 44) 12 ($colW - 44) 18 'Far' 'Center'
             $vb.Dispose()
-            $y += 25.0
+            Draw-WdGradBar $G $cx 34 $colW 7.0 ([int]$r.Pct) $r.A $r.B
         }
         $lb = New-Object System.Drawing.SolidBrush($th.Sub)
-        Draw-WdText $G '网速' $fl $lb 24 $y 44 20 'Near' 'Center'
+        Draw-WdText $G '网速' $fl $lb 232 50 36 18 'Near' 'Center'
         $lb.Dispose()
         $nv = New-Object System.Drawing.SolidBrush($th.Accent)
-        Draw-WdText $G (Format-WdNetLine $snap) $fl $nv 72 $y ($W - 94) 20 'Far' 'Center'
+        Draw-WdText $G (Format-WdNetLine $snap) $fl $nv 272 50 ($W - 292) 18 'Far' 'Center'
         $nv.Dispose()
         $fl.Dispose(); $fv.Dispose()
-        $y += 22.0
     }
-    $by = $y + 12.0
 
-    # 按钮口径（2027.0101.1312）：全部压成 2 字以内、去掉「收起」——鼠标离开展开区域自动缩回，不再需要手动收起
+    # 快捷按钮行（全部 2 字；AI 已改为正下方搜索框，不再占按钮位）
     $focusLabel = if ($script:WdFocus.Active) { '结束' } else { '专注' }
     $labels = @(
-        @('ai', 'AI'), @('opt', '优化'), @('focus', $focusLabel),
-        @('notify', '消息'), @('otp', '验证'), @('settings', '设置'), @('update', '更新')
+        @('opt', '优化'), @('focus', $focusLabel), @('notify', '消息'),
+        @('otp', '验证'), @('settings', '设置'), @('update', '更新')
     )
     $n = $labels.Count
     $gap = 6.0; $x0 = 20.0
@@ -744,8 +759,130 @@ function Draw-WdIslandPanel {
     for ($i = 0; $i -lt $n; $i++) {
         $bx = $x0 + $i * ($bw + $gap)
         $id = [string]$labels[$i][0]
-        Draw-WdPillButton $G $bx $by $bw 34 ([string]$labels[$i][1]) $id ($script:IslHover -eq $id) ($id -eq 'ai')
+        Draw-WdPillButton $G $bx 78 $bw 30 ([string]$labels[$i][1]) $id ($script:IslHover -eq $id)
     }
+
+    # 中部左右两栏：左播放器，右消息
+    $bodyY = 116.0
+    $bodyH = 172.0
+    $gap2 = 12.0
+    $colW = [Math]::Max(80.0, ($W - 40.0 - $gap2) / 2.0)
+    $leftX = 20.0
+    $rightX = $leftX + $colW + $gap2
+    Draw-WdCard $G $leftX $bodyY $colW $bodyH 14.0 $th.Card $th.Border 120
+    Draw-WdCard $G $rightX $bodyY $colW $bodyH 14.0 $th.Card $th.Border 120
+
+    # --- 左：播放器（封面 + 曲名/歌手 + 进度 + 播放控制）---
+    $artX = $leftX + 12.0; $artY = $bodyY + 12.0; $artS = 88.0
+    $artPath = New-WdRoundRectPath $artX $artY $artS $artS 10.0
+    $artCol = $th.Card
+    try {
+        if ($hasMedia -and -not [string]::IsNullOrEmpty([string]$script:WdMedia.DominantColor)) {
+            $artCol = [System.Drawing.ColorTranslator]::FromHtml([string]$script:WdMedia.DominantColor)
+        }
+    } catch { $artCol = $th.AccentDim }
+    $ab = New-Object System.Drawing.SolidBrush($artCol)
+    $G.FillPath($ab, $artPath); $ab.Dispose()
+    $ap = New-Object System.Drawing.Pen($th.Border, 1)
+    $G.DrawPath($ap, $artPath); $ap.Dispose(); $artPath.Dispose()
+    $fi = New-WdIconFont 30
+    $bc = New-Object System.Drawing.SolidBrush($(if ($hasMedia) { $th.Text } else { $th.Sub }))
+    Draw-WdText $G (Get-WdGlyph 'music') $fi $bc $artX $artY $artS $artS 'Center' 'Center'
+    $bc.Dispose(); $fi.Dispose()
+
+    $tx = $artX + $artS + 12.0
+    $tw = [Math]::Max(20.0, $leftX + $colW - $tx - 12.0)
+    $ft = New-WdFont 12.5 'Bold'
+    $bt2 = New-Object System.Drawing.SolidBrush($th.Text)
+    $mTitle = if ($hasMedia) { (Get-WdMediaLabel) } else { '暂无播放' }
+    if ($mTitle.Length -gt 22) { $mTitle = $mTitle.Substring(0, 22) + '…' }
+    Draw-WdText $G $mTitle $ft $bt2 $tx ($artY + 4) $tw 24 'Near' 'Center'
+    $bt2.Dispose(); $ft.Dispose()
+    $fs = New-WdFont 10
+    $bs2 = New-Object System.Drawing.SolidBrush($th.Sub)
+    $mSub = if ($hasMedia) { ([string]$script:WdMedia.App) } else { '播放音乐 / 视频后同步显示' }
+    Draw-WdText $G $mSub $fs $bs2 $tx ($artY + 30) $tw 18 'Near' 'Center'
+    $bs2.Dispose(); $fs.Dispose()
+    Draw-WdGradBar $G $tx ($artY + 62) $tw 6.0 $(if ($hasMedia -and $script:WdMedia.Playing) { 45 } else { 0 }) $th.Accent $th.Accent2
+
+    $ctrlY = $bodyY + $bodyH - 46.0
+    $ctrlW = 34.0; $ctrlGap = 16.0
+    $ctrlTot = $ctrlW * 3 + $ctrlGap * 2
+    $ctrlX = $leftX + ($colW - $ctrlTot) / 2.0
+    $glyph = if ($hasMedia -and $script:WdMedia.Playing) { Get-WdGlyph 'pause' } else { Get-WdGlyph 'play' }
+    $ctrlDim = -not $hasMedia
+    if (-not $ctrlDim) {
+        Draw-WdIconButton $G $ctrlX $ctrlY $ctrlW 32 (Get-WdGlyph 'prev') 'media_prev' ($script:IslHover -eq 'media_prev')
+    }
+    Draw-WdIconButton $G ($ctrlX + $ctrlW + $ctrlGap) $ctrlY $ctrlW 32 $glyph 'media_toggle' ($script:IslHover -eq 'media_toggle')
+    if (-not $ctrlDim) {
+        Draw-WdIconButton $G ($ctrlX + ($ctrlW + $ctrlGap) * 2) $ctrlY $ctrlW 32 (Get-WdGlyph 'next') 'media_next' ($script:IslHover -eq 'media_next')
+    }
+
+    # --- 右：消息（Windows 通知中心 + 本机推送）---
+    $msgs = Get-WdPanelMessages
+    $cnt = $msgs.Count
+    $fhd = New-WdFont 12 'Bold'
+    $bhd = New-Object System.Drawing.SolidBrush($th.Text)
+    Draw-WdText $G '消息' $fhd $bhd ($rightX + 12) ($bodyY + 8) 80 22 'Near' 'Center'
+    $bhd.Dispose(); $fhd.Dispose()
+    $fct = New-WdFont 10
+    $bct = New-Object System.Drawing.SolidBrush($th.Sub)
+    Draw-WdText $G ('共 ' + $cnt + ' 条') $fct $bct ($rightX + 56) ($bodyY + 8) ($colW - 118) 22 'Far' 'Center'
+    $bct.Dispose(); $fct.Dispose()
+    if ($cnt -gt 0) {
+        Draw-WdPillButton $G ($rightX + $colW - 54) ($bodyY + 6) 44 24 '全部' 'msg_more' ($script:IslHover -eq 'msg_more')
+    }
+
+    $ry = $bodyY + 36.0
+    if ($cnt -eq 0) {
+        $fh = New-WdFont 10.5
+        $bh = New-Object System.Drawing.SolidBrush($th.Sub)
+        Draw-WdText $G '通知中心新通知会实时同步到这里' $fh $bh ($rightX + 12) ($ry + 8) ($colW - 24) 20 'Near' 'Center'
+        Draw-WdText $G '也支持本机 HTTP 推送' $fh $bh ($rightX + 12) ($ry + 36) ($colW - 24) 20 'Near' 'Center'
+        Draw-WdText $G '/?title=标题&text=内容' $fh $bh ($rightX + 12) ($ry + 62) ($colW - 24) 20 'Near' 'Center'
+        $bh.Dispose(); $fh.Dispose()
+    } else {
+        $rowH = 42.0; $rowGap = 5.0
+        $shown = [Math]::Min($cnt, 3)
+        for ($i = 0; $i -lt $shown; $i++) {
+            $it = $msgs[$i]
+            $y0 = $ry + $i * ($rowH + $rowGap)
+            $id = 'msg_row:' + $i
+            $hov = ($script:IslHover -eq $id)
+            Draw-WdCard $G ($rightX + 10) $y0 ($colW - 20) $rowH 10.0 $th.Card $th.Border $(if ($hov) { 200 } else { 90 })
+            $rd = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(239, 68, 68))
+            $G.FillEllipse($rd, ($rightX + 18), ($y0 + 8), 7, 7); $rd.Dispose()
+            $fl = New-WdFont 10 'Bold'
+            $bl = New-Object System.Drawing.SolidBrush($th.Text)
+            $tShow = [string]$it.Title
+            if ($tShow.Length -gt 14) { $tShow = $tShow.Substring(0, 14) + '…' }
+            Draw-WdText $G $tShow $fl $bl ($rightX + 30) ($y0 + 2) ($colW - 92) 18 'Near' 'Center'
+            $bl.Dispose(); $fl.Dispose()
+            $fm = New-WdFont 9
+            $bm = New-Object System.Drawing.SolidBrush($th.Sub)
+            try { $ts = ([DateTime]$it.Time).ToString('HH:mm') } catch { $ts = '' }
+            Draw-WdText $G $ts $fm $bm ($rightX + $colW - 62) ($y0 + 2) 44 18 'Far' 'Center'
+            $msgTxt = [string]$it.Text
+            if (-not $msgTxt) { $msgTxt = [string]$it.Title }
+            $msgTxt = $msgTxt -replace '\s+', ' '
+            if ($msgTxt.Length -gt 34) { $msgTxt = $msgTxt.Substring(0, 34) + '…' }
+            Draw-WdText $G $msgTxt $fm $bm ($rightX + 30) ($y0 + 20) ($colW - 52) 18 'Near' 'Center'
+            $bm.Dispose(); $fm.Dispose()
+            $script:IslButtons += @{ Id = $id; X = ($rightX + 10); Y = $y0; W = ($colW - 20); H = $rowH }
+        }
+    }
+
+    # --- 正下方：AI 搜索框（原生 TextBox 覆盖在输入槽上）---
+    $wellY = $H - 56.0
+    $wellW = [Math]::Max(40.0, $W - 20.0 - 86.0 - 8.0 - 20.0)
+    Draw-WdCard $G 20 $wellY $wellW 42 15.0 $th.Card $th.Border 160
+    $aiDot = New-Object System.Drawing.SolidBrush($th.AccentDim)
+    $G.FillEllipse($aiDot, 28, ($wellY + 11), 20, 20); $aiDot.Dispose()
+    $aiDot2 = New-Object System.Drawing.SolidBrush($th.Accent)
+    $G.FillEllipse($aiDot2, 33, ($wellY + 16), 10, 10); $aiDot2.Dispose()
+    $sendLabel = if ($script:AiBusy) { '…' } else { '发送' }
+    Draw-WdPillButton $G ($W - 86.0) ($wellY + 4) 66 34 $sendLabel 'send' ($script:IslHover -eq 'send') (-not $script:AiBusy)
 }
 
 function Draw-WdIslandAi {
@@ -949,12 +1086,15 @@ function Show-WdIslandAi {
 function Start-WdAiQuestion {
     if (-not $script:IslAiBox) { return }
     $q = ([string]$script:IslAiBox.Text).Trim()
-    if (-not $q) { return }
+    if (-not $q -or $q -eq $script:IslAiPlaceholder) { return }
     if ((Get-Command Test-WdAiEnabled -ErrorAction SilentlyContinue) -and -not (Test-WdAiEnabled)) { Show-WdToast 'AI 助手已禁用：设置 → AI 助手 → 启用' 3200; return }
     if (-not (Test-WdAiConfigured)) { Show-WdToast 'AI 未配置：托盘 → 设置 → 填 API Key'; return }
     if ($script:AiBusy) { return }
+    $fromPanel = ($script:IslState -eq 'panel')
     $script:IslAiBox.Text = ''
+    $script:IslAiBox.ForeColor = $script:WdTheme.Text
     [void](Send-WdAiPrompt $q)
+    if ($fromPanel) { Set-WdIslandState 'ai' }
     if ($script:IslAiBox -and $script:IslAiBox.Enabled) { try { $script:IslAiBox.Focus() } catch { } }
 }
 
@@ -1039,7 +1179,10 @@ function Invoke-WdThemeRefresh {
     try {
         if ($script:IslForm -and -not $script:IslForm.IsDisposed) {
             $script:IslForm.BackColor = $script:WdTheme.BgBottom
-            if ($script:IslAiBox) { $script:IslAiBox.BackColor = $script:WdTheme.Card; $script:IslAiBox.ForeColor = $script:WdTheme.Text }
+            if ($script:IslAiBox) {
+                $script:IslAiBox.BackColor = $script:WdTheme.Card
+                $script:IslAiBox.ForeColor = $(if ([string]$script:IslAiBox.Text -eq $script:IslAiPlaceholder) { $script:WdTheme.Sub } else { $script:WdTheme.Text })
+            }
             if ($script:IslAiHost) { try { $script:IslAiHost.BackColor = $script:WdTheme.Card } catch { } }
             Update-WdIslandFrame
         }
@@ -1134,13 +1277,13 @@ function Invoke-WdIslandClick {
         if ($hit -like 'notify_row:*') {
             $idx = -1
             try { $idx = [int]$hit.Substring(11) } catch { }
-            if ($idx -ge 0) { Copy-WdNotifyItem $idx }
+            if ($idx -ge 0) { Copy-WdPanelMessage $idx }
         }
         return
     }
     if ($st -eq 'panel') {
         switch ($hit) {
-            'ai'           { Enter-WdAiMode }
+            'send'         { Start-WdAiQuestion }
             'opt'          { Invoke-WdOptimizeAction }
             'focus'        { Toggle-WdFocus }
             'settings'     { Set-WdIslandState (Get-WdIdleState); Start-WdDeferredSettings }
@@ -1150,10 +1293,15 @@ function Invoke-WdIslandClick {
                 else { Show-WdToast '验证码助手已禁用：设置 → 验证码 → 启用' 3000 }
             }
             'notify'       { Set-WdIslandState 'notify' }
-            'collapse'     { Set-WdIslandState (Get-WdIdleState) }
+            'msg_more'     { Set-WdIslandState 'notify' }
             'media_prev'   { Send-WdMediaCommand 'previous' }
             'media_toggle' { Send-WdMediaCommand 'toggle' }
             'media_next'   { Send-WdMediaCommand 'next' }
+        }
+        if ($hit -like 'msg_row:*') {
+            $idx = -1
+            try { $idx = [int]$hit.Substring(8) } catch { }
+            if ($idx -ge 0) { Copy-WdPanelMessage $idx }
         }
     }
 }
@@ -1250,7 +1398,7 @@ function Draw-WdIslandNotify {
     $bt.Dispose(); $ft.Dispose()
 
     $items = @()
-    try { $items = Get-WdNotifyItems } catch { }
+    try { $items = Get-WdPanelMessages } catch { }
     $cnt = $items.Count
     $unread = 0
     try { $unread = Get-WdNotifyUnread } catch { }
@@ -1267,7 +1415,7 @@ function Draw-WdIslandNotify {
     if ($cnt -eq 0) {
         $fh = New-WdFont 11.5
         $bh = New-Object System.Drawing.SolidBrush($th.Sub)
-        Draw-WdText $G '任何程序 / 手机都能给灵动岛推消息：本机 HTTP 接口，GET 或 POST 均可，仅本机可访问。' $fh $bh 26 62 ($W - 52) 40 'Near' 'Near'
+        Draw-WdText $G 'Windows 通知中心的新通知会自动同步；也支持手机 / 程序通过本机 HTTP 接口推送（GET 或 POST）。' $fh $bh 26 62 ($W - 52) 40 'Near' 'Near'
         $port = 27132
         try { $port = [int]$script:WdCfg.notify.port } catch { }
         Draw-WdText $G ('推送示例：http://127.0.0.1:' + $port + '/?title=标题&text=内容  ｜  POST {"title":"xx","text":"yy"}') $fh $bh 26 106 ($W - 52) 22 'Near' 'Near'
@@ -1335,7 +1483,12 @@ function Get-WdIslandVisualSig {
     $devSig = ''
     try { $devSig = ('{0}|{1}|{2}|{3}' -f [int]$script:WdDevStat.Mic, [int]$script:WdDevStat.Cam, [int]$script:WdDevStat.Rec, [int]$script:IslSnap.NetUp) } catch { }
     $ntfSig = ''
-    try { $ntfSig = ('{0}|{1}' -f (Get-WdNotifyUnread), (Get-WdNotifyItems).Count) } catch { }
+    try {
+        $pm = Get-WdPanelMessages
+        $first = ''
+        if ($pm.Count -gt 0) { $first = ([string]$pm[0].Title + '|' + [string]$pm[0].Text) }
+        $ntfSig = ('{0}|{1}|{2}' -f (Get-WdNotifyUnread), $pm.Count, $first)
+    } catch { }
     $colSig = ''
     try { if ($script:IslMediaCol -and $script:IslMediaCol -ne [System.Drawing.Color]::Empty) { $colSig = [string]$script:IslMediaCol.ToArgb() } } catch { }
     $showSec = $false
@@ -1439,7 +1592,7 @@ function Update-WdIsland {
         # 消息通知：接收任何来源推送；收起态未读数变化 → 铃铛与宽度重排
         if (Update-WdNotify) {
             $redraw = $true
-            if (-not $script:IslGameMode -and [bool]$script:WdCfg.notify.showToast) {
+            if (-not $script:IslGameMode -and [bool]$script:WdCfg.notify.showToast -and $script:IslState -notin @('panel', 'ai', 'otp', 'notify')) {
                 $nItems = @()
                 try { $nItems = Get-WdNotifyItems } catch { }
                 if ($nItems.Count -gt 0) { Show-WdToast ('新消息：' + [string]$nItems[0].Title) 3200 }
@@ -1573,7 +1726,9 @@ function Update-WdIsland {
 
         if ($script:IslState -eq 'panel') {
             $mp = [System.Windows.Forms.Cursor]::Position
-            if ((Get-WdIslandVisualRect).Contains($mp)) { $script:IslOutSince = $null }
+            $typing = ($script:IslAiBox -and $script:IslAiBox.Focused) -or
+                      ($script:IslAiBox -and -not [string]::IsNullOrEmpty([string]$script:IslAiBox.Text) -and ([string]$script:IslAiBox.Text -ne $script:IslAiPlaceholder))
+            if ((Get-WdIslandVisualRect).Contains($mp) -or $typing -or $script:AiBusy) { $script:IslOutSince = $null }
             else {
                 if ($null -eq $script:IslOutSince) { $script:IslOutSince = $now }
                 elseif (($now - $script:IslOutSince).TotalMilliseconds -gt $script:WdCfg.island.autoCollapseMs) {
@@ -1751,6 +1906,24 @@ function Start-WdIsland {
     $tb.MaxLength = 2000
     $tb.AutoSize = $false
     $tb.Dock = [System.Windows.Forms.DockStyle]::Fill
+    $tb.Text = $script:IslAiPlaceholder
+    $tb.ForeColor = $th.Sub
+    $tb.Add_GotFocus({
+        try {
+            if ($script:IslAiBox -and $script:IslAiBox.Text -eq $script:IslAiPlaceholder) {
+                $script:IslAiBox.Text = ''
+                $script:IslAiBox.ForeColor = $script:WdTheme.Text
+            }
+        } catch { }
+    })
+    $tb.Add_LostFocus({
+        try {
+            if ($script:IslAiBox -and [string]::IsNullOrWhiteSpace([string]$script:IslAiBox.Text)) {
+                $script:IslAiBox.Text = $script:IslAiPlaceholder
+                $script:IslAiBox.ForeColor = $script:WdTheme.Sub
+            }
+        } catch { }
+    })
     $tb.Add_KeyDown({
         param($s, $e)
         if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Enter) {

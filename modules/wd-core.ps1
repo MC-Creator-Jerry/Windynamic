@@ -3,7 +3,7 @@
 
 if (-not $script:WdRoot) { $script:WdRoot = Split-Path -Parent $PSScriptRoot }
 
-$script:WdVersion = '2027.0101.1330'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
+$script:WdVersion = '2027.0101.1400'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
 $script:WdLogFile = Join-Path $script:WdRoot 'logs\windynamic.log'
 
 # ---------- logging ----------
@@ -110,7 +110,7 @@ function Get-WdDefaultConfig {
         notify = @{
             enabled = $true               # 消息通知总开关
             httpEnabled = $true           # 本机 HTTP 推送监听
-            imWatch = $true               # 微信/QQ 等本地 IM 消息检测（系统通知事件 + 弹窗窗口）
+            imWatch = $true               # Windows 通知中心全量同步（含应用名与正文，覆盖微信/QQ/钉钉等所有系统通知）
             port = 27132                  # 监听端口（仅 127.0.0.1）
             showToast = $true             # 收到消息时灵动岛弹提示
             maxItems = 20                 # 列表最多保留条数

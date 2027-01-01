@@ -11,6 +11,9 @@ $script:NotifyShared = @{
     HttpUp  = $false
     LastErr = ''
     ImUp    = $false
+    Center  = @()                # Windows 通知中心当前快照（应用/正文/时间），供灵动岛右侧消息区直接展示
+    CenterErr = ''
+    CenterUp = $false
 }
 $script:NotifyHttpPs = $null
 
@@ -204,13 +207,13 @@ function Restart-WdNotifyWatchers {
     Start-WdNotify
 }
 
-# ---------- 本地 IM 消息检测（微信 / QQ / TIM 等） ----------
-# 两个信号源（机制均已实测可用）：
-#  A. Windows 系统通知事件日志（PushNotification-Platform/Operational，事件 3052/3153/2418/2416
-#     的属性里带 AppUserModelId）——QQ NT、开启「系统通知」的微信等所有走系统通知的 IM。
-#     注意：事件里没有消息正文，只有「哪个 App 来了通知」。
-#  B. IM 主进程新建的可见顶层弹窗（排除主窗口与已知辅助窗口）——托盘隐藏时的自绘弹窗。
-# 命中即推入 Pending → Update-WdNotify 现有链路 → 灵动岛 toast + 铃铛反应自动生效。
+# ---------- Windows 通知中心全量同步（含正文） ----------
+# PowerShell 5.1 下 WinRT 投影在 COM 封送时不可用（实测六种路径全败），
+# 因此这里用原生 COM 接口直接调用 UserNotificationListener（GUID 取自 windows-rs 权威定义）：
+# RoGetActivationFactory + IUserNotificationListenerStatics/IListener/IAsyncInfo +
+# 直接 vtable 调 GetResults 与 IVectorView<T>（Win11 泛化实例化 IID 会变，按槽位调用最稳）。
+# 每 1.5s 拉一次当前通知中心快照：全量写入 Shared.Center 供灵动岛右侧消息区显示；
+# 新增 id 推入 Pending → 现有 Update-WdNotify 链路 → 灵动岛 toast + 铃铛反应自动生效。
 function Get-WdImAppName {
     param([string]$Key)
     if ($Key -match '(?i)wechat|weixin') { return '微信' }
@@ -230,37 +233,240 @@ function Start-WdImWatch {
         $psIm = [powershell]::Create()
         $null = $psIm.AddScript({
             param($Shared)
-            if (-not ('WdImWin32' -as [type])) {
+            if (-not ('WdWinRtNotify' -as [type])) {
                 Add-Type -TypeDefinition @'
 using System;
-using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
-public static class WdImWin32 {
-    public delegate bool EnumCb(IntPtr h, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumCb cb, IntPtr l);
-    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-    [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder sb, int max);
-    [DllImport("user32.dll")] public static extern int GetClassName(IntPtr h, StringBuilder sb, int max);
-    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
-    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-    // 返回 "hwnd" -> "pid|class|title|w|h"（仅可见顶层窗口）
-    public static Dictionary<string, string> VisibleWindows(HashSet<int> pids) {
-        var list = new Dictionary<string, string>();
-        EnumCb cb = delegate(IntPtr h, IntPtr l) {
-            uint pid; GetWindowThreadProcessId(h, out pid);
-            int p = (int)pid;
-            if (!pids.Contains(p)) return true;
-            if (!IsWindowVisible(h)) return true;
-            var c = new StringBuilder(256); GetClassName(h, c, 256);
-            var t = new StringBuilder(256); GetWindowText(h, t, 256);
-            RECT r; GetWindowRect(h, out r);
-            list[h.ToString()] = p + "|" + c + "|" + t + "|" + (r.R - r.L) + "|" + (r.B - r.T);
-            return true;
-        };
-        EnumWindows(cb, IntPtr.Zero);
-        return list;
+using System.Threading;
+
+public static class WdWinRtNotify {
+    [DllImport("combase.dll", PreserveSig = true)]
+    static extern int RoGetActivationFactory([MarshalAs(UnmanagedType.HString)] string id, ref Guid iid, out IntPtr factory);
+    [DllImport("combase.dll")]
+    static extern IntPtr WindowsGetStringRawBuffer(IntPtr h, out uint len);
+    [DllImport("ole32.dll")]
+    static extern void CoInitializeEx(IntPtr pvReserved, uint dwCoInit);
+    [DllImport("ole32.dll")]
+    static extern void CoUninitialize();
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int GetResultsFn(IntPtr self, out IntPtr result);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int VecSizeFn(IntPtr self, out uint size);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int VecGetAtFn(IntPtr self, uint index, out IntPtr item);
+
+    static string Hstr(IntPtr h) {
+        if (h == IntPtr.Zero) return "";
+        uint len; IntPtr raw = WindowsGetStringRawBuffer(h, out len);
+        return raw == IntPtr.Zero ? "" : Marshal.PtrToStringUni(raw, (int)len);
+    }
+    static void Check(int hr, string where) {
+        if (hr < 0) throw new COMException(where + " hr=0x" + hr.ToString("X8"), hr);
+    }
+    static IntPtr VTable(IntPtr obj, int slot) { return Marshal.ReadIntPtr(Marshal.ReadIntPtr(obj), slot * IntPtr.Size); }
+    static uint VecSize(IntPtr vec) {
+        uint c; var d = (VecSizeFn)Marshal.GetDelegateForFunctionPointer(VTable(vec, 7), typeof(VecSizeFn));
+        Check(d(vec, out c), "VecSize"); return c;
+    }
+    static IntPtr VecAt(IntPtr vec, uint i) {
+        IntPtr it; var d = (VecGetAtFn)Marshal.GetDelegateForFunctionPointer(VTable(vec, 6), typeof(VecGetAtFn));
+        Check(d(vec, i, out it), "VecAt"); return it;
+    }
+    static IntPtr Await(IntPtr op) {
+        IAsyncInfo info = (IAsyncInfo)Marshal.GetObjectForIUnknown(op);
+        for (int i = 0; i < 150; i++) {
+            int st; info.get_Status(out st);
+            if (st != 0) break;
+            Thread.Sleep(20);
+        }
+        int fs; info.get_Status(out fs);
+        if (fs != 1) { int ec; info.get_ErrorCode(out ec); throw new COMException("async status=" + fs + " err=0x" + ec.ToString("X8")); }
+        var d = (GetResultsFn)Marshal.GetDelegateForFunctionPointer(VTable(op, 8), typeof(GetResultsFn));
+        IntPtr r; Check(d(op, out r), "GetResults"); return r;
+    }
+    static string Esc(string s) {
+        if (s == null) return "";
+        return s.Replace("\r", " ").Replace("\n", " ").Replace("\t", " ");
+    }
+
+    [ComImport, Guid("ff6123cf-4386-4aa3-b73d-b804e5b63b23"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IStatics {
+        [PreserveSig] int _GetIids(out uint c, out IntPtr a);
+        [PreserveSig] int _GetRuntimeClassName(IntPtr a);
+        [PreserveSig] int _GetTrustLevel(IntPtr a);
+        [PreserveSig] int Current(out IListener listener);
+    }
+    [ComImport, Guid("62553e41-8a06-4cef-8215-6033a5be4b03"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IListener {
+        [PreserveSig] int _GetIids(out uint c, out IntPtr a);
+        [PreserveSig] int _GetRuntimeClassName(IntPtr a);
+        [PreserveSig] int _GetTrustLevel(IntPtr a);
+        [PreserveSig] int RequestAccessAsync(out IntPtr op);
+        [PreserveSig] int GetAccessStatus(out int status);
+        [PreserveSig] int NotificationChanged(IntPtr handler, out long token);
+        [PreserveSig] int RemoveNotificationChanged(long token);
+        [PreserveSig] int GetNotificationsAsync(uint kinds, out IntPtr op);
+        [PreserveSig] int GetNotification(uint id, out IntPtr un);
+        [PreserveSig] int ClearNotifications();
+        [PreserveSig] int RemoveNotification(uint id);
+    }
+    [ComImport, Guid("00000036-0000-0000-c000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAsyncInfo {
+        [PreserveSig] int _GetIids(out uint c, out IntPtr a);
+        [PreserveSig] int _GetRuntimeClassName(IntPtr a);
+        [PreserveSig] int _GetTrustLevel(IntPtr a);
+        [PreserveSig] int get_Id(out uint id);
+        [PreserveSig] int get_Status(out int status);
+        [PreserveSig] int get_ErrorCode(out int code);
+        [PreserveSig] int Cancel();
+        [PreserveSig] int Close();
+    }
+    [ComImport, Guid("adf7e52f-4e53-42d5-9c33-eb5ea515b23e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IUserNotification {
+        [PreserveSig] int _GetIids(out uint c, out IntPtr a);
+        [PreserveSig] int _GetRuntimeClassName(IntPtr a);
+        [PreserveSig] int _GetTrustLevel(IntPtr a);
+        [PreserveSig] int get_Notification(out INotification value);
+        [PreserveSig] int get_AppInfo(out IAppInfo value);
+        [PreserveSig] int get_Id(out uint value);
+        [PreserveSig] int get_CreationTime(out long value);
+    }
+    [ComImport, Guid("cf7f59b3-6a09-4de8-a6c0-5792d56880d1"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAppInfo {
+        [PreserveSig] int _GetIids(out uint c, out IntPtr a);
+        [PreserveSig] int _GetRuntimeClassName(IntPtr a);
+        [PreserveSig] int _GetTrustLevel(IntPtr a);
+        [PreserveSig] int get_Id(out IntPtr value);
+        [PreserveSig] int get_AppUserModelId(out IntPtr value);
+        [PreserveSig] int get_DisplayInfo(out IDisplayInfo value);
+        [PreserveSig] int get_PackageFamilyName(out IntPtr value);
+    }
+    [ComImport, Guid("1aeb1103-e4d4-41aa-a4f6-c4a276e79eac"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDisplayInfo {
+        [PreserveSig] int _GetIids(out uint c, out IntPtr a);
+        [PreserveSig] int _GetRuntimeClassName(IntPtr a);
+        [PreserveSig] int _GetTrustLevel(IntPtr a);
+        [PreserveSig] int get_DisplayName(out IntPtr value);
+        [PreserveSig] int get_Description(out IntPtr value);
+        [PreserveSig] int GetLogo(double w, double h, out IntPtr value);
+    }
+    [ComImport, Guid("108037fe-eb76-4f82-97bc-da07530a2e20"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface INotification {
+        [PreserveSig] int _GetIids(out uint c, out IntPtr a);
+        [PreserveSig] int _GetRuntimeClassName(IntPtr a);
+        [PreserveSig] int _GetTrustLevel(IntPtr a);
+        [PreserveSig] int get_ExpirationTime(out IntPtr value);
+        [PreserveSig] int put_ExpirationTime(IntPtr value);
+        [PreserveSig] int get_Visual(out IVisual value);
+        [PreserveSig] int put_Visual(IntPtr value);
+    }
+    [ComImport, Guid("68835b8e-aa56-4e11-86d3-5f9a6957bc5b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IVisual {
+        [PreserveSig] int _GetIids(out uint c, out IntPtr a);
+        [PreserveSig] int _GetRuntimeClassName(IntPtr a);
+        [PreserveSig] int _GetTrustLevel(IntPtr a);
+        [PreserveSig] int get_Language(out IntPtr value);
+        [PreserveSig] int put_Language(IntPtr value);
+        [PreserveSig] int get_Bindings(out IntPtr value);
+        [PreserveSig] int GetBinding(IntPtr templateName, out IBinding value);
+    }
+    [ComImport, Guid("f29e4b85-0370-4ad3-b4ea-da9e35e7eabf"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IBinding {
+        [PreserveSig] int _GetIids(out uint c, out IntPtr a);
+        [PreserveSig] int _GetRuntimeClassName(IntPtr a);
+        [PreserveSig] int _GetTrustLevel(IntPtr a);
+        [PreserveSig] int get_Template(out IntPtr value);
+        [PreserveSig] int put_Template(IntPtr value);
+        [PreserveSig] int get_Language(out IntPtr value);
+        [PreserveSig] int put_Language(IntPtr value);
+        [PreserveSig] int get_Hints(out IntPtr value);
+        [PreserveSig] int GetTextElements(out IntPtr value);
+    }
+    [ComImport, Guid("46d4a3be-609a-4326-a40b-bfde872034a3"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAdaptiveText {
+        [PreserveSig] int _GetIids(out uint c, out IntPtr a);
+        [PreserveSig] int _GetRuntimeClassName(IntPtr a);
+        [PreserveSig] int _GetTrustLevel(IntPtr a);
+        [PreserveSig] int get_Text(out IntPtr value);
+        [PreserveSig] int put_Text(IntPtr value);
+        [PreserveSig] int get_Language(out IntPtr value);
+        [PreserveSig] int put_Language(IntPtr value);
+    }
+
+    public static string Snapshot(int maxItems) {
+        CoInitializeEx(IntPtr.Zero, 0x2);
+        try {
+            Guid iid = new Guid("ff6123cf-4386-4aa3-b73d-b804e5b63b23");
+            IntPtr fac;
+            Check(RoGetActivationFactory("Windows.UI.Notifications.Management.UserNotificationListener", ref iid, out fac), "RoGetActivationFactory");
+            IStatics st = (IStatics)Marshal.GetObjectForIUnknown(fac);
+            Marshal.Release(fac);
+            IListener l;
+            Check(st.Current(out l), "Current");
+            int acc; Check(l.GetAccessStatus(out acc), "GetAccessStatus");
+            if (acc != 1) {
+                IntPtr accOp; Check(l.RequestAccessAsync(out accOp), "RequestAccessAsync");
+                IntPtr accRes = Await(accOp);
+                acc = accRes.ToInt32();
+            }
+            if (acc != 1) return "ACCESS\t" + acc;
+            IntPtr listOp; Check(l.GetNotificationsAsync(1, out listOp), "GetNotificationsAsync");
+            IntPtr listPtr = Await(listOp);
+            uint cnt = VecSize(listPtr);
+            var sb = new StringBuilder();
+            sb.Append("OK\t").Append(cnt).Append('\n');
+            uint n = Math.Min(cnt, (uint)maxItems);
+            for (uint i = 0; i < n; i++) {
+                IntPtr unPtr = VecAt(listPtr, i);
+                try {
+                    IUserNotification un = (IUserNotification)Marshal.GetObjectForIUnknown(unPtr);
+                    uint id; long ft;
+                    un.get_Id(out id); un.get_CreationTime(out ft);
+                    long unix = (ft - 116444736000000000L) / 10000000L;
+                    string app = "", body = "";
+                    IAppInfo ai;
+                    if (un.get_AppInfo(out ai) >= 0 && ai != null) {
+                        IDisplayInfo di;
+                        IntPtr dn, aumid;
+                        if (ai.get_DisplayInfo(out di) >= 0 && di != null) {
+                            if (di.get_DisplayName(out dn) >= 0) app = Hstr(dn);
+                        }
+                        if (ai.get_AppUserModelId(out aumid) >= 0 && app.Length == 0) app = Hstr(aumid);
+                    }
+                    INotification notif;
+                    if (un.get_Notification(out notif) >= 0 && notif != null) {
+                        IVisual vis;
+                        if (notif.get_Visual(out vis) >= 0 && vis != null) {
+                            IntPtr binds;
+                            if (vis.get_Bindings(out binds) >= 0 && binds != IntPtr.Zero && VecSize(binds) > 0) {
+                                IntPtr bp = VecAt(binds, 0);
+                                try {
+                                    IBinding bind = (IBinding)Marshal.GetObjectForIUnknown(bp);
+                                    IntPtr te;
+                                    if (bind.GetTextElements(out te) >= 0 && te != IntPtr.Zero) {
+                                        uint tc = VecSize(te);
+                                        for (uint j = 0; j < tc && j < 8; j++) {
+                                            IntPtr tp = VecAt(te, j);
+                                            try {
+                                                IAdaptiveText at = (IAdaptiveText)Marshal.GetObjectForIUnknown(tp);
+                                                IntPtr tx; at.get_Text(out tx);
+                                                string s = Hstr(tx);
+                                                if (s.Length > 0) body += (body.Length > 0 ? " | " : "") + s;
+                                            } catch { }
+                                            finally { Marshal.Release(tp); }
+                                        }
+                                    }
+                                } catch { }
+                                finally { Marshal.Release(bp); }
+                            }
+                        }
+                    }
+                    if (body.Length > 180) body = body.Substring(0, 180) + "…";
+                    sb.Append(id).Append('\t').Append(Esc(app)).Append('\t').Append(Esc(body)).Append('\t').Append(unix).Append('\n');
+                } catch { }
+                finally { Marshal.Release(unPtr); }
+            }
+            return sb.ToString();
+        } finally { CoUninitialize(); }
     }
 }
 '@
@@ -273,73 +479,69 @@ public static class WdImWin32 {
                 if ($Key -match '(?i)telegram') { return 'Telegram' }
                 if ($Key -match '(?i)feishu|lark') { return '飞书' }
                 if ($Key -match '(?i)\bqq\b') { return 'QQ' }
-                return ''
+                return $Key
             }
             $Shared.ImUp = $true
-            $lastRec = -1          # 首轮读到的最大记录号，之后只取更大的（不回放历史通知）
-            $prevWins = $null      # 首轮窗口基线（启动前已存在的窗口不触发）
+            $prevIds = $null
             while ($Shared.Running) {
-                Start-Sleep -Milliseconds 1600
-                # --- 源 A：系统通知事件（AppUserModelId 属性）---
                 try {
-                    $xpath = "*[System[(EventID=3052 or EventID=3153 or EventID=2418 or EventID=2416) and TimeCreated[timediff(@SystemTime) <= 8000]]]"
-                    $q = New-Object System.Diagnostics.Eventing.Reader.EventLogQuery('Microsoft-Windows-PushNotification-Platform/Operational', [System.Diagnostics.Eventing.Reader.PathType]::LogName, $xpath)
-                    $reader = New-Object System.Diagnostics.Eventing.Reader.EventLogReader($q)
-                    while ($true) {
-                        $e = $reader.ReadEvent()
-                        if ($null -eq $e) { break }
-                        $rid = [long]$e.RecordId
-                        if ($lastRec -ge 0 -and $rid -le $lastRec) { continue }
-                        if ($rid -gt $lastRec) { $lastRec = $rid }
-                        $props = $e.Properties
-                        $aumid = ''
-                        if ($e.Id -in 3052, 3153) { if ($props.Count -ge 2) { $aumid = [string]$props[1].Value } }
-                        else { if ($props.Count -ge 1) { $aumid = [string]$props[0].Value } }
-                        if (-not $aumid -or $aumid -match '(?i)windynamic') { continue }
-                        $nm = Map-ImName $aumid
-                        if ($nm -and $Shared.Pending.Count -lt 100) { $Shared.Pending.Add(@{ Title = $nm; Text = '收到新消息'; Source = 'im-toast' }) | Out-Null }
+                    $raw = [WdWinRtNotify]::Snapshot(30)
+                    if ($raw -match '^ACCESS\t') {
+                        $Shared.CenterErr = '通知访问未授权（设置 → 隐私和安全性 → 通知 → 允许桌面应用访问通知）'
+                        Start-Sleep -Milliseconds 6000
+                        continue
                     }
-                    $reader.Dispose()
-                } catch { }
-                # --- 源 B：IM 主进程新建的可见弹窗 ---
-                try {
-                    $pids = New-Object 'System.Collections.Generic.HashSet[int]'
-                    Get-Process -Name 'Weixin', 'QQ', 'TIM' -ErrorAction SilentlyContinue | ForEach-Object { [void]$pids.Add([int]$_.Id) }
-                    $cur = [WdImWin32]::VisibleWindows($pids)
-                    if ($null -ne $prevWins) {
-                        foreach ($k in $cur.Keys) {
-                            if (-not $prevWins.ContainsKey($k)) {
-                                $info = ([string]$cur[$k]) -split '\|'
-                                $pidI = $info[0]; $cls = $info[1]; $title = $info[2]; $w = 0; $h = 0
-                                try { $w = [int]$info[3]; $h = [int]$info[4] } catch { }
-                                $proc = ''
-                                try { $proc = (Get-Process -Id $pidI -ErrorAction Stop).ProcessName } catch { }
-                                if ($proc -eq 'WeChatAppEx') { continue }   # 小程序 / 内置浏览器窗口，不算消息
-                                if ($title -match '^(微信|Weixin|QQ|TIM)$') { continue }   # 主窗口
-                                if ($cls -match 'IME|WorkerW|SystemMessageWindow|PowerMessageWindow|TrayIcon|libusb|MSCTF') { continue }   # 系统辅助窗口
-                                if ($cls -eq 'Qt51514QWindowIcon' -and ($w -gt 850 -or $h -gt 640)) { continue }   # Qt 主窗口尺寸
-                                $nm = Map-ImName $proc
-                                if ($nm -and $Shared.Pending.Count -lt 100) { $Shared.Pending.Add(@{ Title = $nm; Text = '收到新消息'; Source = 'im-popup' }) | Out-Null }
+                    if ($raw -notmatch '^OK\t') {
+                        $Shared.CenterErr = '通知中心读取失败：' + ($raw -split "`n")[0]
+                        Start-Sleep -Milliseconds 3000
+                        continue
+                    }
+                    $Shared.CenterErr = ''
+                    $lines = ($raw -split "`n") | Where-Object { $_ }
+                    $items = New-Object System.Collections.ArrayList
+                    $ids = New-Object 'System.Collections.Generic.HashSet[long]'
+                    for ($i = 1; $i -lt $lines.Count; $i++) {
+                        $f = $lines[$i] -split "`t", 4
+                        if ($f.Count -lt 4) { continue }
+                        $nid = 0L; [void][long]::TryParse($f[0], [ref]$nid)
+                        $unix = 0L; [void][long]::TryParse($f[3], [ref]$unix)
+                        $app = [string]$f[1]; $txt = [string]$f[2]
+                        [void]$ids.Add($nid)
+                        [void]$items.Add(@{ Id = $nid; App = $app; Text = $txt; Time = ([DateTimeOffset]::FromUnixTimeSeconds([Math]::Max(0, $unix))).ToLocalTime().DateTime })
+                    }
+                    $Shared.Center = [System.Collections.ArrayList]::Synchronized($items)
+                    if ($null -ne $prevIds) {
+                        foreach ($it in $items) {
+                            if (-not $prevIds.Contains([long]$it.Id) -and $it.App -notmatch '(?i)windynamic' -and $Shared.Pending.Count -lt 100) {
+                                $Shared.Pending.Add(@{ Title = $it.App; Text = $it.Text; Source = '通知中心' }) | Out-Null
                             }
                         }
                     }
-                    $prevWins = $cur
-                } catch { }
+                    $prevIds = $ids
+                    $Shared.CenterUp = $true
+                } catch {
+                    try { $Shared.CenterErr = '通知中心异常：' + $_.Exception.Message } catch { }
+                }
+                Start-Sleep -Milliseconds 1500
             }
         }).AddArgument($script:NotifyShared)
         $script:NotifyImPs = $psIm
         [void]$psIm.BeginInvoke()
     } catch {
-        Write-WdLog ("im watch start failed: " + $_.Exception.Message)
+        Write-WdLog ("center watch start failed: " + $_.Exception.Message)
         $script:NotifyImPs = $null
     }
-    Write-WdLog 'im watcher started'
+    Write-WdLog 'notification center watcher started'
+}
+
+function Get-WdCenterItems {
+    try { return ,@($script:NotifyShared.Center) } catch { return @() }
 }
 
 function Stop-WdImWatch {
     try { if ($script:NotifyImPs) { $script:NotifyImPs.Dispose() } } catch { }
     $script:NotifyImPs = $null
-    try { $script:NotifyShared.ImUp = $false } catch { }
+    try { $script:NotifyShared.ImUp = $false; $script:NotifyShared.CenterUp = $false } catch { }
 }
 
 function Reset-WdNotifyState {

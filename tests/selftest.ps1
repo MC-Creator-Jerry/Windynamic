@@ -445,15 +445,18 @@ Check 'widgets stop resets state' ($widgetsSrc -match 'WdgSnap = \$null')
 # 2027.0101.1218：遮挡判定按 z 序（岛下面的窗口不算遮挡）+ 面板头部去掉重复的 CPU/内存指标卡、时间区加宽
 Check 'cover check is z-order aware' ($coreSrc -match 'hw == ownHwnd\) return false')
 Check 'cover calls pass own hwnd' (([regex]::Matches($islandSrc, '\[uint32\]\$PID, \$f\.Handle\)')).Count -eq 2)
-Check 'panel header drops cpu/mem chips' ($islandSrc -notmatch 'chipW = 104' -and $islandSrc -match '22 12 260 38')
+Check 'panel header drops cpu/mem chips' ($islandSrc -notmatch 'chipW = 104' -and $islandSrc -match '20 10 200 38')
 # 2027.0101.1312（测试版）：去掉收起按钮 + 鼠标离开自动缩回 + 按钮 2 字化
 Check 'panel drops collapse button' ($islandSrc -notmatch "'collapse', '收起'")
-Check 'panel buttons two-char labels' ($islandSrc -match "@\('ai', 'AI'\)" -and $islandSrc -match "@\('opt', '优化'\)" -and $islandSrc -match "@\('otp', '验证'\)" -and $islandSrc -match "@\('notify', '消息'\)")
+Check 'panel buttons two-char labels' ($islandSrc -match "@\('opt', '优化'\)" -and $islandSrc -match "@\('otp', '验证'\)" -and $islandSrc -match "@\('notify', '消息'\)" -and $islandSrc -notmatch "@\('ai', 'AI'\)")
 Check 'auto collapse default 200ms' ($coreSrc -match 'autoCollapseMs = 200' -and $islandSrc -notmatch 'autoCollapseMs\) -gt 1200')
-# 2027.0101.1330：常驻铃铛 + 微信/QQ 本地 IM 消息检测（系统通知事件 + 弹窗窗口）
+# 2027.0101.1330：常驻铃铛 + 微信/QQ 本地 IM 消息检测
 Check 'compact bell always on' ($islandSrc -match '\$x \+= 26   # 常驻消息铃铛' -and $islandSrc -notmatch 'if \(\$unread -gt 0\) \{ \$bellW')
-Check 'im watch sources present' ($notifySrc -match 'PushNotification-Platform/Operational' -and $notifySrc -match 'im-popup' -and $notifySrc -match 'im-toast')
 Check 'im watch config default on' ($coreSrc -match 'imWatch = \$true' -and $notifySrc -match 'function Start-WdImWatch')
+# 2027.0101.1400（测试版）：Windows 通知中心全量同步（含正文）+ 左播放器/右消息/下方 AI 搜索框
+Check 'center watcher reads toast text via com' ($notifySrc -match 'RoGetActivationFactory' -and $notifySrc -match 'IUserNotificationListener' -and $notifySrc -match 'GetTextElements' -and $notifySrc -match 'function Get-WdCenterItems')
+Check 'center items merged into panel' ($islandSrc -match 'function Get-WdPanelMessages' -and $islandSrc -match 'msg_row:' -and $islandSrc -match 'Shared\.Center|Get-WdCenterItems')
+Check 'panel layout player left messages right ai search bottom' ($islandSrc -match '\$script:IslWPanel = 600\.0' -and $islandSrc -match '\$script:IslHPanelBase = 356\.0' -and $islandSrc -match 'IslAiPlaceholder = ''在此输入你的问题或需求''' -and $islandSrc -match 'Draw-WdPillButton \$G \(\$W - 86\.0\)' -and $islandSrc -match '\$script:IslState -eq ''ai'' -or \$script:IslState -eq ''panel''')
 
 # 游戏模式 + 媒体同时激活：目标尺寸应是游戏胶囊（绘制顺序修复的对应目标断言）
 $gmSaved = $script:IslGameMode

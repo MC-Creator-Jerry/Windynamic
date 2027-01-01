@@ -227,6 +227,14 @@
 
 ---
 
+## 十八、2027-01-01（版本 2027.0101.1400 · 测试版）：Windows 通知中心全量同步 + 面板三区重构
+
+1. 通知中心全量同步：原生 COM 直连 `UserNotificationListener`（RoGetActivationFactory + IUserNotificationListenerStatics/IListener/IAsyncInfo + vtable 调 GetResults / IVectorView<T>），绕开 PS 5.1 WinRT 投影封送失败；每 1.5s 拉完整快照（应用名 + 正文 + 时间），Shared.Center 供面板右侧展示，新 id 推 Pending → 岛 toast + 铃铛。
+2. 面板布局 600×356：上方时钟/状态/6 个 2 字按钮；中部左播放器（封面+曲名/歌手+进度+播放控制）、右消息（通知中心+本机推送，点击复制，点「全部」进完整列表）；正下方 AI 搜索框（原生 TextBox 占位提示，回车/发送进 AI 态）。
+3. 验证：自测 201 项（+5）、渲染 25 张。
+
+---
+
 ## 十七、2027-01-01（版本 2027.0101.1330 · 测试版）：消息铃铛 + 微信/QQ 检测
 
 1. 收起态最右常驻铃铛（无未读暗色 / 有未读亮色+角标），点击进消息面板；宽度基线恒 +26。

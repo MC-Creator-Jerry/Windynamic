@@ -67,17 +67,23 @@ $script:IslCompactAlt = $true
 Render-State 'compact' 306 44 'island_compact_net.png'
 $script:IslCompactAlt = $false
 
-# 主体：面板（无媒体）
-Render-State 'panel' 480 258 'island_panel.png'
-$script:IslHover = 'ai'
-Render-State 'panel' 480 258 'island_panel_hover.png'
+# 主体：面板（左播放器 + 右消息 + 底部 AI 搜索框）
+$script:NotifyShared.Center = @(
+    @{ Id = 1001; App = 'WorkBuddy'; Text = '任务中断，请重试 | 修windynamic'; Time = (Get-Date).AddMinutes(-2) },
+    @{ Id = 1002; App = '微信'; Text = '收到一条新消息'; Time = (Get-Date).AddMinutes(-8) },
+    @{ Id = 1003; App = 'Windows 安全中心'; Text = '病毒扫描已完成，未发现威胁'; Time = (Get-Date).AddMinutes(-25) }
+)
+Render-State 'panel' 600 356 'island_panel.png'
+$script:NotifyShared.Center = @()
+$script:IslHover = 'opt'
+Render-State 'panel' 600 356 'island_panel_hover.png'
 $script:IslHover = ''
 
-# 媒体胶囊 + 面板带音乐条
+# 媒体胶囊 + 面板带播放器
 $script:WdMedia.Active = $true; $script:WdMedia.Playing = $true
-$script:WdMedia.Title = '一路向北'; $script:WdMedia.Artist = '周杰伦'
+$script:WdMedia.Title = '一路向北'; $script:WdMedia.Artist = '周杰伦'; $script:WdMedia.App = '网易云音乐'
 Render-State 'compact' 330 44 'island_media_compact.png'
-Render-State 'panel' 480 288 'island_panel_media.png'
+Render-State 'panel' 600 356 'island_panel_media.png'
 
 # 专注胶囊
 Render-State 'focus' 200 44 'island_focus.png'
@@ -165,19 +171,19 @@ $wb.Dispose()
 
 # 验证码助手面板（空 / 有记录）
 Clear-WdOtpItems
-Render-State 'otp' 480 258 'island_otp_empty.png'
+Render-State 'otp' 600 356 'island_otp_empty.png'
 [void](Add-WdOtpItem -Code '482913' -Source '剪贴板')
 [void](Add-WdOtpItem -Code '728461' -Source '手机')
 [void](Add-WdOtpItem -Code 'G7K2M9' -Source '邮箱')
-Render-State 'otp' 480 258 'island_otp.png'
+Render-State 'otp' 600 356 'island_otp.png'
 Clear-WdOtpItems
 
 # 消息面板（空 / 有消息）
 Clear-WdNotifyItems
-Render-State 'notify' 480 258 'island_notify_empty.png'
+Render-State 'notify' 600 356 'island_notify_empty.png'
 [void](Add-WdNotifyItem -Title '服务器告警' -Text 'CPU 超过 90%，请留意' -Source '监控')
 [void](Add-WdNotifyItem -Title '手机推送' -Text '外卖已送达小区门口' -Source '手机')
-Render-State 'notify' 480 258 'island_notify.png'
+Render-State 'notify' 600 356 'island_notify.png'
 Clear-WdNotifyItems
 
 # 小灵动岛（空闲小胶囊 / 播放时音乐胶囊）

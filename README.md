@@ -2,7 +2,7 @@
 
 Windows 桌面小工具（PowerShell + WinForms 单进程，零第三方依赖）：灵动岛 + 桌面小组件 + 系统优化 + AI 助手（可操作电脑 + 看屏）+ 自动更新。
 
-首次发布：2026-12-31 ｜ 版本 `2027.0101.1330`（测试版 Beta，稳定版见 Release 列表）｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
+首次发布：2026-12-31 ｜ 版本 `2027.0101.1400`（测试版 Beta，稳定版见 Release 列表）｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
 
 > ⚠ **ARM64 版本说明**：`Windynamic-arm64.zip` 是面向 Windows on ARM 的实验性构建，**未在真实 ARM64 设备上完成实机测试**，使用后果需自行承担（详见下文「ARM64 版本」）。
 
@@ -127,7 +127,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Windynamic.ps1 -SmokeTest   
 - **测试版**：`WD_PRERELEASE=1 python tools/github_publish.py` 发布为 pre-release（Beta），自动更新不推送，需手动下载尝鲜；验证无误后合入下一个稳定版。
 - `version.json` 的 `channel` 字段标记当前包属于哪条线（`stable` / `beta`）。
 
-## 本次迭代（2027.0101.1330 · 测试版）：消息铃铛 + 微信/QQ 检测
+## 本次迭代（2027.0101.1400 · 测试版）：Windows 通知中心全量同步 + 面板三区重构
+
+1. **Windows 通知中心统统显示到灵动岛**（`notify.imWatch` 默认开）：不再依赖通知事件日志或弹窗猜测，改用原生 COM 直接调用 `UserNotificationListener`（PowerShell 5.1 下 WinRT 投影不可用，故按 windows-rs 权威 GUID 直连 COM 接口 + vtable 调用），每 1.5 秒读取通知中心**完整快照（应用名 + 正文 + 时间）**。当前通知中心已有内容直接显示在面板右侧；新通知实时推入消息管道，灵动岛弹提示 + 铃铛亮起。微信、QQ、钉钉、Telegram、系统更新等只要进 Windows 通知中心就全覆盖。
+2. **面板按图示重构为三区**（600×356）：**左侧播放器**（封面 + 曲名/歌手 + 进度 + 上一首/播放/下一首，无媒体时显示占位）、**右侧消息**（通知中心 + 本机推送，最多 3 条，点「全部」进消息列表、点条目复制正文）、**正下方 AI 搜索框**（占位提示「在此输入你的问题或需求」，回车/发送即进入 AI 对话态）。
+3. 快捷按钮行保留 6 个 2 字按钮（优化/专注/消息/验证/设置/更新）；AI 按钮由底部搜索框取代。输入时自动缩回暂停，不打断打字。
+4. 验证：lint 通过；`-SelfTest` 201/201（+5：COM 全量同步、消息合并、面板三区布局）；离屏渲染 25 张。
+
+## 上一轮（2027.0101.1330 · 测试版）：消息铃铛 + 微信/QQ 检测
 
 1. **收起态最右边常驻消息铃铛**：不再只在有未读时出现——无未读=暗色铃铛，有未读=亮色 + 数字角标（>9 显示 9+），点击直接进消息面板。
 2. **微信 / QQ / TIM 消息检测**（`notify.imWatch`，默认开）：两个信号源喂进现有消息管道，命中后灵动岛自动弹「新消息：微信」提示、铃铛亮起——
