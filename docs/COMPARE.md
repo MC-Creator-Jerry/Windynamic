@@ -271,3 +271,14 @@
 5. 性能：Get-WdTextWidth 常驻测量位图。
 6. 配置：Save-WdConfig 原子写 + .bak 滚动备份；Get-WdConfig 损坏自愈。
 7. 回归：自测 190 项、渲染 25 张。
+
+---
+
+## 十九、2027-01-02（版本 2027.0102.1437 · 测试版）：全代码优化
+
+1. 渲染性能：StringFormat 池、Get-WdTextWidth 字体池 + 512 项缓存、灵动岛裁剪 Region/透明画笔复用、DoubleBuffered 反射属性缓存。
+2. 本机 HTTP 监听：消息与验证码监听改用 MemoryStream 块写入，消除逐字节 ArrayList 追加。
+3. 资源生命周期：IslTimer/WdgTimer/DockTimer/WdGlowTimer 停止时 Dispose 并清空；退出时停止并释放 AI / 更新检查后台实例；IslClipRegion/IslClearBrush 释放。
+4. 安全：IMAP TLS 证书链与主机名校验、LOGIN 用户名转义、Read-ImapTo 行数/大小上限、异常释放连接；AI Base URL 必须为 http(s)；build_release.py 禁止打包真实 settings.json。
+5. COM / 持久化：通知中心 COM 快照释放 IAsyncInfo / RCW / 异步指针；日志/配置/历史无 BOM UTF-8 直写；历史保存改 ArrayList；提取 Get-WdFadeAlpha。
+6. 门禁与回归：lint.ps1 增加 UTF-8 BOM + CRLF 校验；自测 201/201、离屏渲染 24 张视觉与优化前一致。

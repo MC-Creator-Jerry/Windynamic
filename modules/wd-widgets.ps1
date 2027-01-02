@@ -369,7 +369,8 @@ function Start-WdWidgets {
 }
 
 function Stop-WdWidgets {
-    try { if ($script:WdgTimer) { $script:WdgTimer.Stop() } } catch { }
+    try { if ($script:WdgTimer) { $script:WdgTimer.Stop(); $script:WdgTimer.Dispose() } } catch { }
+    $script:WdgTimer = $null
     try { if ($script:WdgForm -and -not $script:WdgForm.IsDisposed) { $script:WdgForm.Close(); $script:WdgForm.Dispose() } } catch { }
     $script:WdgForm = $null
     $script:WdgGameHidden = $false

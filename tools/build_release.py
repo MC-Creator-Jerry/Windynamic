@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """Build Windynamic release packages (x64 + ARM64 experimental) as deterministic zip files."""
 import io
+import json
 import os
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FORBIDDEN = {'config/settings.json', 'config/settings.json.bak', 'config/settings.json.bad'}
 
 INCLUDE_ROOT = ['README.md', 'version.json', 'Windynamic.ps1', 'Windynamic.cmd', 'Windynamic.vbs']
 INCLUDE_DIRS = {
@@ -52,12 +54,24 @@ def collect():
     return files
 
 
+def stamp_from_version():
+    with io.open(os.path.join(ROOT, 'version.json'), 'r', encoding='utf-8-sig') as fh:
+        v = json.load(fh)['version']
+    # 2027.0101.1400 -> (2027, 1, 1, 14, 0, 0)
+    y, md, hm = v.split('.')
+    return (int(y), int(md[:2]), int(md[2:]), int(hm[:2]), int(hm[2:]), 0)
+
+
 def build(out_name, extra=None):
     out_path = os.path.join(ROOT, out_name)
     files = collect()
     if extra:
         files = files + extra
     seen = set()
+    clash = {arc for arc, _ in files} & FORBIDDEN
+    if clash:
+        raise RuntimeError('refuse to package real user config: %s' % sorted(clash))
+    stamp = stamp_from_version()
     with zipfile.ZipFile(out_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for arc, src in files:
             if arc in seen:
@@ -65,7 +79,7 @@ def build(out_name, extra=None):
             seen.add(arc)
             with open(src, 'rb') as fh:
                 data = fh.read()
-            zi = zipfile.ZipInfo(arc, date_time=(2026, 12, 31, 13, 45, 0))
+            zi = zipfile.ZipInfo(arc, date_time=stamp)
             zi.external_attr = 0o644 << 16
             zi.compress_type = zipfile.ZIP_DEFLATED
             z.writestr(zi, data)

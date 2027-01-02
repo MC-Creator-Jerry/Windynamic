@@ -64,18 +64,19 @@ function Save-WdAiSessions {
     if (-not (Test-WdAiHistoryEnabled)) { return }
     try {
         $sessions = Get-WdAiSessions
-        $arr = @()
+        $arr = New-Object System.Collections.ArrayList
         foreach ($s in $sessions) {
-            $msgs = @()
-            foreach ($m in $s.messages) { $msgs += @{ role = [string]$m.role; content = [string]$m.content } }
-            $arr += @{ id = [string]$s.id; title = [string]$s.title; updated = [string]$s.updated; messages = $msgs }
+            $msgs = New-Object System.Collections.ArrayList
+            foreach ($m in $s.messages) { [void]$msgs.Add(@{ role = [string]$m.role; content = [string]$m.content }) }
+            [void]$arr.Add(@{ id = [string]$s.id; title = [string]$s.title; updated = [string]$s.updated; messages = $msgs.ToArray() })
         }
-        $out = @{ version = 1; savedAt = (Get-Date).ToString('o'); sessions = $arr }
+        $out = @{ version = 1; savedAt = (Get-Date).ToString('o'); sessions = $arr.ToArray() }
         $json = $out | ConvertTo-Json -Depth 8
         $dir = Split-Path -Parent $script:WdHistoryPath
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
         $tmp = $script:WdHistoryPath + '.tmp'
-        Set-Content -LiteralPath $tmp -Value $json -Encoding UTF8
+        $enc = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($tmp, $json, $enc)
         Move-Item -LiteralPath $tmp -Destination $script:WdHistoryPath -Force
     } catch {
         Write-WdLog ("history save failed: " + $_.Exception.Message)

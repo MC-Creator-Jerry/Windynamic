@@ -239,6 +239,12 @@ function Stop-WdApp {
     try { Stop-WdOtp } catch { }
     try { Stop-WdNotify } catch { }
     try { Stop-WdDevStatWatcher } catch { }
+    # 停止仍在网络等待中的后台 PowerShell 实例，避免退出后残留子进程
+    try { if ($script:AiJob -and $script:AiJob.ps) { $script:AiJob.ps.Stop(); $script:AiJob.ps.Dispose() } } catch { }
+    $script:AiJob = $null
+    try { if ($script:WdStartupPs) { $script:WdStartupPs.Stop(); $script:WdStartupPs.Dispose() } } catch { }
+    $script:WdStartupPs = $null
+    $script:WdStartupJob = $null
     # 停掉所有全局定时器：退出后不再空转（信号/更新轮询/冒烟）
     foreach ($t in @($script:WdSignalTimer, $script:WdStartupCheck, $script:WdStartupPoll, $script:WdSmokeTimer)) {
         try { if ($t) { $t.Stop(); $t.Dispose() } } catch { }

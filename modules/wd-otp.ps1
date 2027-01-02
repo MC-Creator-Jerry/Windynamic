@@ -160,7 +160,7 @@ function Start-WdOtp {
                         try {
                             $stream = $client.GetStream()
                             $stream.ReadTimeout = 3000
-                            $raw = New-Object System.Collections.ArrayList
+                            $raw = New-Object System.IO.MemoryStream
                             $buf = New-Object byte[] 4096
                             $total = 0
                             $bodyLen = -1
@@ -168,10 +168,10 @@ function Start-WdOtp {
                             while ($total -lt 65536) {
                                 $n = $stream.Read($buf, 0, $buf.Length)
                                 if ($n -le 0) { break }
-                                for ($i = 0; $i -lt $n; $i++) { [void]$raw.Add($buf[$i]) }
+                                $raw.Write($buf, 0, $n)
                                 $total += $n
                                 if ($headEnd -lt 0) {
-                                    $txt = [System.Text.Encoding]::ASCII.GetString([byte[]]($raw.ToArray()))
+                                    $txt = [System.Text.Encoding]::ASCII.GetString($raw.GetBuffer(), 0, $total)
                                     $idx = $txt.IndexOf("`r`n`r`n")
                                     if ($idx -ge 0) {
                                         $headEnd = $idx
@@ -184,7 +184,8 @@ function Start-WdOtp {
                                     if (($total - $headEnd - 4) -ge $bodyLen) { break }
                                 }
                             }
-                            $reqTxt = [System.Text.Encoding]::UTF8.GetString([byte[]]($raw.ToArray()))
+                            $reqTxt = [System.Text.Encoding]::UTF8.GetString($raw.GetBuffer(), 0, $total)
+                            $raw.Dispose()
                             $reqLine = ''
                             $body = ''
                             $hp = $reqTxt.IndexOf("`r`n`r`n")
@@ -242,11 +243,13 @@ function Start-WdOtp {
             function Read-ImapTo {
                 param($Reader, [string]$Tag)
                 $sb = New-Object System.Text.StringBuilder
-                while ($true) {
+                $lines = 0
+                while ($lines -lt 2000 -and $sb.Length -lt 4194304) {
                     $line = $Reader.ReadLine()
                     if ($null -eq $line) { break }
                     if ($line.StartsWith($Tag)) { break }
                     [void]$sb.AppendLine($line)
+                    $lines++
                 }
                 return $sb.ToString()
             }
@@ -295,14 +298,16 @@ function Start-WdOtp {
                     $iar = $client.BeginConnect([string]$Cfg.imapHost, [int]$Cfg.imapPort, $null, $null)
                     if (-not $iar.AsyncWaitHandle.WaitOne(8000)) { $client.Close(); throw ('连接超时：' + $Cfg.imapHost) }
                     $client.EndConnect($iar)
-                    $ssl = New-Object System.Net.Security.SslStream($client.GetStream(), $false, { param($a, $b, $c, $d) return $true })
+                    # 校验证书链与主机名，不接受任意自签证书（保护邮箱授权码）
+                    $ssl = New-Object System.Net.Security.SslStream($client.GetStream(), $false)
                     $ssl.AuthenticateAsClient([string]$Cfg.imapHost)
                     $reader = New-Object System.IO.StreamReader($ssl, [System.Text.Encoding]::UTF8)
                     $writer = New-Object System.IO.StreamWriter($ssl)
                     $writer.NewLine = "`r`n"; $writer.AutoFlush = $true
+                    $usr = ([string]$Cfg.imapUser) -replace '\\', '\\\\' -replace '"', '\\"'
                     $pwd = ([string]$Cfg.imapPass) -replace '\\', '\\\\' -replace '"', '\\"'
                     $n = 100
-                    $writer.WriteLine('A' + $n + ' LOGIN "' + $Cfg.imapUser + '" "' + $pwd + '"')
+                    $writer.WriteLine('A' + $n + ' LOGIN "' + $usr + '" "' + $pwd + '"')
                     $resp = Read-ImapTo $reader ('A' + $n)
                     $n++
                     # 响应里 A100 之前还有 * 开头的未打标行，必须用多行模式按行匹配
@@ -335,6 +340,10 @@ function Start-WdOtp {
                     $Shared.LastErr = ''
                 } catch {
                     try { $Shared.LastErr = [string]$_.Exception.Message } catch { }
+                    try { if ($writer) { $writer.Dispose() } } catch { }
+                    try { if ($reader) { $reader.Dispose() } } catch { }
+                    try { if ($ssl) { $ssl.Dispose() } } catch { }
+                    try { if ($client) { $client.Close() } } catch { }
                 }
                 Start-Sleep -Seconds ([Math]::Max(20, [int]$Cfg.imapIntervalSec))
             }

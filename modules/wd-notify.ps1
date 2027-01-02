@@ -114,7 +114,7 @@ function Start-WdNotify {
                     try {
                         $stream = $client.GetStream()
                         $stream.ReadTimeout = 3000
-                        $raw = New-Object System.Collections.ArrayList
+                        $raw = New-Object System.IO.MemoryStream
                         $buf = New-Object byte[] 4096
                         $total = 0
                         $bodyLen = -1
@@ -122,10 +122,10 @@ function Start-WdNotify {
                         while ($total -lt 65536) {
                             $n2 = $stream.Read($buf, 0, $buf.Length)
                             if ($n2 -le 0) { break }
-                            for ($i = 0; $i -lt $n2; $i++) { [void]$raw.Add($buf[$i]) }
+                            $raw.Write($buf, 0, $n2)
                             $total += $n2
                             if ($headEnd -lt 0) {
-                                $txt = [System.Text.Encoding]::ASCII.GetString([byte[]]($raw.ToArray()))
+                                $txt = [System.Text.Encoding]::ASCII.GetString($raw.GetBuffer(), 0, $total)
                                 $idx = $txt.IndexOf("`r`n`r`n")
                                 if ($idx -ge 0) {
                                     $headEnd = $idx
@@ -138,7 +138,8 @@ function Start-WdNotify {
                                 if (($total - $headEnd - 4) -ge $bodyLen) { break }
                             }
                         }
-                        $reqTxt = [System.Text.Encoding]::UTF8.GetString([byte[]]($raw.ToArray()))
+                        $reqTxt = [System.Text.Encoding]::UTF8.GetString($raw.GetBuffer(), 0, $total)
+                        $raw.Dispose()
                         $reqLine = ''
                         $body = ''
                         $hp = $reqTxt.IndexOf("`r`n`r`n")
@@ -271,17 +272,25 @@ public static class WdWinRtNotify {
         IntPtr it; var d = (VecGetAtFn)Marshal.GetDelegateForFunctionPointer(VTable(vec, 6), typeof(VecGetAtFn));
         Check(d(vec, i, out it), "VecAt"); return it;
     }
+    static void Rel(IntPtr p) { if (p != IntPtr.Zero) { try { Marshal.Release(p); } catch { } } }
+    static void RelObj(object o) { if (o != null) { try { Marshal.FinalReleaseComObject(o); } catch { } } }
     static IntPtr Await(IntPtr op) {
         IAsyncInfo info = (IAsyncInfo)Marshal.GetObjectForIUnknown(op);
-        for (int i = 0; i < 150; i++) {
-            int st; info.get_Status(out st);
-            if (st != 0) break;
-            Thread.Sleep(20);
+        try {
+            for (int i = 0; i < 150; i++) {
+                int st; info.get_Status(out st);
+                if (st != 0) break;
+                Thread.Sleep(20);
+            }
+            int fs; info.get_Status(out fs);
+            if (fs != 1) { int ec; info.get_ErrorCode(out ec); throw new COMException("async status=" + fs + " err=0x" + ec.ToString("X8")); }
+            var d = (GetResultsFn)Marshal.GetDelegateForFunctionPointer(VTable(op, 8), typeof(GetResultsFn));
+            IntPtr r; Check(d(op, out r), "GetResults"); return r;
+        } finally {
+            try { info.Close(); } catch { }
+            RelObj(info);
+            Rel(op);
         }
-        int fs; info.get_Status(out fs);
-        if (fs != 1) { int ec; info.get_ErrorCode(out ec); throw new COMException("async status=" + fs + " err=0x" + ec.ToString("X8")); }
-        var d = (GetResultsFn)Marshal.GetDelegateForFunctionPointer(VTable(op, 8), typeof(GetResultsFn));
-        IntPtr r; Check(d(op, out r), "GetResults"); return r;
     }
     static string Esc(string s) {
         if (s == null) return "";
@@ -400,7 +409,9 @@ public static class WdWinRtNotify {
             Check(RoGetActivationFactory("Windows.UI.Notifications.Management.UserNotificationListener", ref iid, out fac), "RoGetActivationFactory");
             IStatics st = (IStatics)Marshal.GetObjectForIUnknown(fac);
             Marshal.Release(fac);
-            IListener l;
+            IListener l = null;
+            IntPtr listPtr = IntPtr.Zero;
+            try {
             Check(st.Current(out l), "Current");
             int acc; Check(l.GetAccessStatus(out acc), "GetAccessStatus");
             if (acc != 1) {
@@ -410,7 +421,7 @@ public static class WdWinRtNotify {
             }
             if (acc != 1) return "ACCESS\t" + acc;
             IntPtr listOp; Check(l.GetNotificationsAsync(1, out listOp), "GetNotificationsAsync");
-            IntPtr listPtr = Await(listOp);
+            listPtr = Await(listOp);
             uint cnt = VecSize(listPtr);
             var sb = new StringBuilder();
             sb.Append("OK\t").Append(cnt).Append('\n');
@@ -466,20 +477,15 @@ public static class WdWinRtNotify {
                 finally { Marshal.Release(unPtr); }
             }
             return sb.ToString();
+            } finally {
+                Rel(listPtr);
+                RelObj(l);
+                RelObj(st);
+            }
         } finally { CoUninitialize(); }
     }
 }
 '@
-            }
-            function Map-ImName {
-                param([string]$Key)
-                if ($Key -match '(?i)wechat|weixin') { return '微信' }
-                if ($Key -match '(?i)\btim\b') { return 'TIM' }
-                if ($Key -match '(?i)dingtalk') { return '钉钉' }
-                if ($Key -match '(?i)telegram') { return 'Telegram' }
-                if ($Key -match '(?i)feishu|lark') { return '飞书' }
-                if ($Key -match '(?i)\bqq\b') { return 'QQ' }
-                return $Key
             }
             $Shared.ImUp = $true
             $prevIds = $null

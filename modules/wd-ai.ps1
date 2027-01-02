@@ -212,6 +212,9 @@ function Get-WdAiSystemPrompt {
 function Start-WdAiChat {
     param([string]$Prompt, $Messages = $null, [switch]$WithTools)
     $ai = $script:WdCfg.ai
+    if ([string]$ai.baseUrl -notmatch '^https?://') {
+        throw 'API 地址必须以 http:// 或 https:// 开头，请到 设置 → AI 助手 检查'
+    }
     if ($Messages) {
         $list = @($Messages)
     } else {

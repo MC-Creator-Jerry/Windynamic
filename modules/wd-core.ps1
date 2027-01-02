@@ -3,10 +3,11 @@
 
 if (-not $script:WdRoot) { $script:WdRoot = Split-Path -Parent $PSScriptRoot }
 
-$script:WdVersion = '2027.0101.1400'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
+$script:WdVersion = '2027.0102.1437'   # 版本号 = 构建时间（年.月日.时分），用于更新比对
 $script:WdLogFile = Join-Path $script:WdRoot 'logs\windynamic.log'
 
 # ---------- logging ----------
+$script:WdUtf8NoBom = New-Object System.Text.UTF8Encoding($false)
 function Write-WdLog {
     param([string]$Message)
     try {
@@ -14,16 +15,16 @@ function Write-WdLog {
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
         # 日志轮转：超过 1 MB 归档为 .old（只保留 1 份），长期运行不会无限膨胀
         try {
-            if (Test-Path -LiteralPath $script:WdLogFile) {
-                $fi = Get-Item -LiteralPath $script:WdLogFile -ErrorAction Stop
-                if ($fi.Length -gt 1048576) {
-                    $old = $script:WdLogFile + '.old'
-                    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
-                    Move-Item -LiteralPath $script:WdLogFile -Destination $old -Force -ErrorAction SilentlyContinue
-                }
+            $fi = Get-Item -LiteralPath $script:WdLogFile -ErrorAction Stop
+            if ($fi.Length -gt 1048576) {
+                $old = $script:WdLogFile + '.old'
+                if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
+                Move-Item -LiteralPath $script:WdLogFile -Destination $old -Force -ErrorAction SilentlyContinue
             }
         } catch { }
-        Add-Content -LiteralPath $script:WdLogFile -Value ("{0} {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message) -Encoding UTF8
+        # 直接写文件，避免 Add-Content 的管道与 BOM 开销
+        $line = ("{0} {1}`r`n" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message)
+        [System.IO.File]::AppendAllText($script:WdLogFile, $line, $script:WdUtf8NoBom)
     } catch { }
 }
 
@@ -213,7 +214,7 @@ function Save-WdConfig {
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $json = $Config | ConvertTo-Json -Depth 8
     $tmp = $path + '.tmp'
-    Set-Content -LiteralPath $tmp -Value $json -Encoding UTF8
+    [System.IO.File]::WriteAllText($tmp, $json, $script:WdUtf8NoBom)
     try {
         if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination ($path + '.bak') -Force }
         Move-Item -LiteralPath $tmp -Destination $path -Force
@@ -334,20 +335,31 @@ function New-WdRoundRectPath {
     return $p
 }
 
+# StringFormat 按 (对齐/换行) 复用，避免动画帧里反复创建 GDI 对象；进程生命周期内常驻
+$script:WdStringFormats = @{}
+function Get-WdStringFormat {
+    param([string]$HAlign = 'Near', [string]$VAlign = 'Center', [bool]$Wrap = $false, [bool]$NoTrim = $false)
+    $key = $HAlign + '|' + $VAlign + '|' + $(if ($Wrap) { '1' } else { '0' }) + '|' + $(if ($NoTrim) { '1' } else { '0' })
+    $cached = $script:WdStringFormats[$key]
+    if ($cached) { return $cached }
+    $sf = New-Object System.Drawing.StringFormat
+    $sf.Alignment = [System.Drawing.StringAlignment]::$HAlign
+    $sf.LineAlignment = [System.Drawing.StringAlignment]::$VAlign
+    $sf.Trimming = $(if ($NoTrim) { [System.Drawing.StringTrimming]::None } else { [System.Drawing.StringTrimming]::EllipsisCharacter })
+    $sf.FormatFlags = $(if ($Wrap) { [System.Drawing.StringFormatFlags]::LineLimit } else { [System.Drawing.StringFormatFlags]::NoWrap })
+    $script:WdStringFormats[$key] = $sf
+    return $sf
+}
+
 function Draw-WdText {
     param(
         $Graphics, [string]$Text, $Font, $Brush,
         [single]$X, [single]$Y, [single]$W, [single]$H,
         [string]$HAlign = 'Near', [string]$VAlign = 'Center', [bool]$Wrap = $false
     )
-    $sf = New-Object System.Drawing.StringFormat
-    $sf.Alignment = [System.Drawing.StringAlignment]::$HAlign
-    $sf.LineAlignment = [System.Drawing.StringAlignment]::$VAlign
-    $sf.Trimming = [System.Drawing.StringTrimming]::EllipsisCharacter
-    if ($Wrap) { $sf.FormatFlags = [System.Drawing.StringFormatFlags]::LineLimit } else { $sf.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap }
+    $sf = Get-WdStringFormat $HAlign $VAlign $Wrap
     $rf = New-Object System.Drawing.RectangleF($X, $Y, $W, $H)
     $Graphics.DrawString($Text, $Font, $Brush, $rf, $sf)
-    $sf.Dispose()
 }
 
 function New-WdUiFont {
@@ -364,17 +376,34 @@ function New-WdUiFont {
 
 $script:WdMeasureG = $null
 $script:WdMeasureBmp = $null
+$script:WdMeasureFonts = @{}
+$script:WdMeasureCache = @{}
+function Get-WdMeasureFont {
+    param([single]$Size, [string]$Style = 'Regular')
+    $key = ('{0:0.##}|{1}' -f $Size, $Style)
+    $f = $script:WdMeasureFonts[$key]
+    if (-not $f) {
+        $f = New-WdFont $Size $Style
+        $script:WdMeasureFonts[$key] = $f
+    }
+    return $f
+}
 function Get-WdTextWidth {
-    # 每次新建 Bitmap/Graphics 会在动画帧里制造大量 GDI 分配；改为复用一个 8x8 测量位图
+    # 复用常驻测量位图 + 字体池 + 有界文本宽度缓存，动画帧里不再新建/销毁 GDI 对象
     param([string]$Text, [single]$Size = 12, [string]$Style = 'Regular')
     try {
+        $s = [string]$Text
         if (-not $script:WdMeasureG) {
             $script:WdMeasureBmp = New-Object System.Drawing.Bitmap(8, 8)
             $script:WdMeasureG = [System.Drawing.Graphics]::FromImage($script:WdMeasureBmp)
         }
-        $f = New-WdFont $Size $Style
-        try { $w = $script:WdMeasureG.MeasureString([string]$Text, $f).Width } finally { $f.Dispose() }
-        return [double]$w
+        $key = ('{0:0.##}|{1}|{2}' -f $Size, $Style, $s)
+        $hit = $script:WdMeasureCache[$key]
+        if ($null -ne $hit) { return [double]$hit }
+        $w = [double]$script:WdMeasureG.MeasureString($s, (Get-WdMeasureFont $Size $Style)).Width
+        if ($script:WdMeasureCache.Count -ge 512) { $script:WdMeasureCache.Clear() }
+        $script:WdMeasureCache[$key] = $w
+        return $w
     } catch { return 0.0 }
 }
 
@@ -383,7 +412,6 @@ function Draw-WdGradBar {
     param($G, [single]$X, [single]$Y, [single]$W, [single]$H, [int]$Pct, $ColorA, $ColorB)
     if ($W -lt 2) { return }
     $th = $script:WdTheme
-    $idx = 0
     $tp = New-WdRoundRectPath $X $Y $W $H ($H / 2.0)
     $tb = New-Object System.Drawing.SolidBrush($th.Track)
     $G.FillPath($tb, $tp); $tb.Dispose(); $tp.Dispose()
@@ -415,16 +443,12 @@ function Get-WdWrappedTextHeight {
     param($Graphics, [string]$Text, $Font, [single]$Width)
     if ([string]::IsNullOrEmpty($Text)) { return 0.0 }
     if ($Width -lt 8) { $Width = 8 }
-    $sf = New-Object System.Drawing.StringFormat
-    $sf.Trimming = [System.Drawing.StringTrimming]::None
-    $sf.FormatFlags = [System.Drawing.StringFormatFlags]::LineLimit
     try {
+        $sf = Get-WdStringFormat 'Near' 'Near' $true $true
         $sz = $Graphics.MeasureString($Text, $Font, (New-Object System.Drawing.SizeF($Width, 20000.0)), $sf)
         return [double]$sz.Height
     } catch {
         return 0.0
-    } finally {
-        $sf.Dispose()
     }
 }
 
@@ -450,15 +474,18 @@ function Set-WdDarkTitleBar {
     } catch { }
 }
 
+$script:WdDoubleBufferedProp = $null
 function Enable-WdDoubleBuffered {
     # DoubleBuffered 是 Control 的 protected 属性，脚本里 $f.DoubleBuffered = $true 会被静默拒绝；
     # 必须通过反射设置，否则窗口每次失效都会先擦成纯背景色再重绘，出现闪白/闪黑帧。
     param($Form)
     try {
-        $flags = [System.Reflection.BindingFlags]'Instance,NonPublic'
-        $p = [System.Windows.Forms.Control].GetProperty('DoubleBuffered', $flags)
-        $p.SetValue($Form, $true, $null)
-        return [bool]$p.GetValue($Form, $null)
+        if (-not $script:WdDoubleBufferedProp) {
+            $flags = [System.Reflection.BindingFlags]'Instance,NonPublic'
+            $script:WdDoubleBufferedProp = [System.Windows.Forms.Control].GetProperty('DoubleBuffered', $flags)
+        }
+        $script:WdDoubleBufferedProp.SetValue($Form, $true, $null)
+        return [bool]$script:WdDoubleBufferedProp.GetValue($Form, $null)
     } catch {
         Write-WdLog ("double buffer failed: " + $_.Exception.Message)
         return $false
@@ -593,7 +620,8 @@ public static class WdNative {
         } catch { return ""; }
     }
 
-    public static bool IsFullscreenWindow(IntPtr hWnd, IntPtr exclude) {        if (hWnd == IntPtr.Zero || hWnd == exclude) return false;
+    public static bool IsFullscreenWindow(IntPtr hWnd, IntPtr exclude) {
+        if (hWnd == IntPtr.Zero || hWnd == exclude) return false;
         RECT r;
         if (!GetWindowRect(hWnd, out r)) return false;
         IntPtr mon = MonitorFromWindow(hWnd, 2);

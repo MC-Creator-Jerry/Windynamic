@@ -317,7 +317,8 @@ function Stop-WdGlow {
     $script:WdGlowTarget = 0.0
     $script:WdGlowMode = 'off'
     if ($Immediate) {
-        try { if ($script:WdGlowTimer) { $script:WdGlowTimer.Stop() } } catch { }
+        try { if ($script:WdGlowTimer) { $script:WdGlowTimer.Stop(); $script:WdGlowTimer.Dispose() } } catch { }
+        $script:WdGlowTimer = $null
         try { if ($script:WdGlowFx -and $script:WdGlowShown) { $script:WdGlowFx.Hide() } } catch { }
         $script:WdGlowShown = $false
         $script:WdGlowAlpha = 0.0

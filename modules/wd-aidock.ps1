@@ -777,7 +777,8 @@ function Toggle-WdAiDock {
 
 function Stop-WdAiDock {
     $script:DockClosing = $true
-    if ($script:DockTimer) { try { $script:DockTimer.Stop() } catch { } }
+    if ($script:DockTimer) { try { $script:DockTimer.Stop(); $script:DockTimer.Dispose() } catch { } }
+    $script:DockTimer = $null
     try { if ($script:DockForm -and -not $script:DockForm.IsDisposed) { $script:DockForm.Close(); $script:DockForm.Dispose() } } catch { }
     $script:DockForm = $null
     $script:DockInput = $null

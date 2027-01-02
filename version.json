@@ -1,5 +1,5 @@
 ﻿{
-  "version": "2027.0101.1400",
+  "version": "2027.0102.1437",
   "channel": "beta",
   "since": "2026-12-31",
   "repo": "MC-Creator-Jerry/Windynamic",
@@ -7,5 +7,5 @@
   "armAsset": "Windynamic-arm64.zip",
   "checkOnStart": true,
   "platform": "win64",
-  "updated": "2027-01-01"
+  "updated": "2027-01-02"
 }

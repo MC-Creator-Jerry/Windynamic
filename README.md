@@ -2,7 +2,7 @@
 
 Windows 桌面小工具（PowerShell + WinForms 单进程，零第三方依赖）：灵动岛 + 桌面小组件 + 系统优化 + AI 助手（可操作电脑 + 看屏）+ 自动更新。
 
-首次发布：2026-12-31 ｜ 版本 `2027.0101.1400`（测试版 Beta，稳定版见 Release 列表）｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
+首次发布：2026-12-31 ｜ 版本 `2027.0102.1437`（测试版 Beta，稳定版见 Release 列表）｜ 产品站：<https://windynamic.pages.dev> ｜ 仓库：<https://github.com/MC-Creator-Jerry/Windynamic>
 
 > ⚠ **ARM64 版本说明**：`Windynamic-arm64.zip` 是面向 Windows on ARM 的实验性构建，**未在真实 ARM64 设备上完成实机测试**，使用后果需自行承担（详见下文「ARM64 版本」）。
 
@@ -127,7 +127,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Windynamic.ps1 -SmokeTest   
 - **测试版**：`WD_PRERELEASE=1 python tools/github_publish.py` 发布为 pre-release（Beta），自动更新不推送，需手动下载尝鲜；验证无误后合入下一个稳定版。
 - `version.json` 的 `channel` 字段标记当前包属于哪条线（`stable` / `beta`）。
 
-## 本次迭代（2027.0101.1400 · 测试版）：Windows 通知中心全量同步 + 面板三区重构
+## 本次迭代（2027.0102.1437 · 测试版）：全代码优化
+
+- **渲染性能**：StringFormat 缓存复用；文本测量字体池 + 有界缓存；灵动岛逐帧裁剪 Region/画笔复用；反射属性缓存。
+- **HTTP 监听**：消息与验证码监听改用 MemoryStream 块写入，避免逐字节 PowerShell 追加。
+- **资源生命周期**：4 个定时器停止时 Dispose 并清空引用；退出时停止进行中的 AI / 更新检查后台实例。
+- **安全**：IMAP 恢复 TLS 证书校验、用户名/密码转义、响应上限与异常释放；AI Base URL 校验 http(s)；发布包禁止包含真实 `config/settings.json`。
+- **COM / 持久化**：通知中心 COM 快照释放异步指针与 RCW；日志/配置/历史无 BOM UTF-8 直写；历史保存改 ArrayList。
+- **门禁**：`tests/lint.ps1` 增加 UTF-8 BOM + CRLF 校验；自测 201/201、离屏渲染视觉不变。
+
+## 上一版（2027.0101.1400 · 测试版）：Windows 通知中心全量同步 + 面板三区重构
 
 1. **Windows 通知中心统统显示到灵动岛**（`notify.imWatch` 默认开）：不再依赖通知事件日志或弹窗猜测，改用原生 COM 直接调用 `UserNotificationListener`（PowerShell 5.1 下 WinRT 投影不可用，故按 windows-rs 权威 GUID 直连 COM 接口 + vtable 调用），每 1.5 秒读取通知中心**完整快照（应用名 + 正文 + 时间）**。当前通知中心已有内容直接显示在面板右侧；新通知实时推入消息管道，灵动岛弹提示 + 铃铛亮起。微信、QQ、钉钉、Telegram、系统更新等只要进 Windows 通知中心就全覆盖。
 2. **面板按图示重构为三区**（600×356）：**左侧播放器**（封面 + 曲名/歌手 + 进度 + 上一首/播放/下一首，无媒体时显示占位）、**右侧消息**（通知中心 + 本机推送，最多 3 条，点「全部」进消息列表、点条目复制正文）、**正下方 AI 搜索框**（占位提示「在此输入你的问题或需求」，回车/发送即进入 AI 对话态）。

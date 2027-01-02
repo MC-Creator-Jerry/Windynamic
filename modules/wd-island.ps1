@@ -238,21 +238,27 @@ function Update-WdIslandFrame {
         try { Draw-WdIsland $g ([single]$script:IslCur.W) ([single]$script:IslCur.H) } catch { Write-WdLog ("draw: " + $_.Exception.Message) }
         # 形状之外清零为全透明（圆角/胶囊外的溢出像素一律不可见）
         $g.ResetTransform()
-        $mp = $null; $mr = $null; $kb = $null
-        try {
+        # 形状外清零：裁剪区域与透明画笔按几何复用，动画帧不再反复创建 GraphicsPath/Region/Brush
+        $maskKey = ('{0:0.##}|{1:0.##}|{2:0.##}|{3:0.##}|{4:0.##}|{5}|{6}' -f $script:IslMaskX, $script:IslMaskY, $script:IslMaskW, $script:IslMaskH, $script:IslMaskR, $cw, $ch)
+        if ($script:IslClipKey -ne $maskKey) {
+            if ($script:IslClipRegion) { try { $script:IslClipRegion.Dispose() } catch { } }
             $mp = New-WdRoundRectPath ([single]$script:IslMaskX) ([single]$script:IslMaskY) ([single]$script:IslMaskW) ([single]$script:IslMaskH) ([single]$script:IslMaskR)
             $mr = New-Object System.Drawing.Region($mp)
             $mr.Complement((New-Object System.Drawing.Rectangle(0, 0, $cw, $ch)))
-            $g.SetClip($mr, [System.Drawing.Drawing2D.CombineMode]::Replace)
+            $mp.Dispose()
+            $script:IslClipRegion = $mr
+            $script:IslClipKey = $maskKey
+        }
+        if (-not $script:IslClearBrush) {
+            $script:IslClearBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(0, 0, 0, 0))
+        }
+        try {
+            $g.SetClip($script:IslClipRegion, [System.Drawing.Drawing2D.CombineMode]::Replace)
             $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
-            $kb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(0, 0, 0, 0))
-            $g.FillRectangle($kb, 0, 0, $cw, $ch)
+            $g.FillRectangle($script:IslClearBrush, 0, 0, $cw, $ch)
         } finally {
             $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceOver
             $g.ResetClip()
-            if ($kb) { $kb.Dispose() }
-            if ($mr) { $mr.Dispose() }
-            if ($mp) { $mp.Dispose() }
         }
         $alpha = [int]$script:IslDimTarget
         if ($alpha -lt 0) { $alpha = 0 }
@@ -290,6 +296,14 @@ function Update-WdIslandFrame {
 function Get-WdIdleState {
     if ($script:WdFocus.Active) { return 'focus' }
     return 'compact'
+}
+
+function Get-WdFadeAlpha {
+    $a = 150
+    try { $a = [int]$script:WdCfg.island.fadeAlpha } catch { }
+    if ($a -lt 60) { $a = 60 }
+    if ($a -gt 245) { $a = 245 }
+    return $a
 }
 
 # 收起态设备状态图标条：麦克风 / 摄像头 / 录屏 / 上传 / 多屏 / 音频波形
@@ -1704,13 +1718,13 @@ function Update-WdIsland {
                 if (-not $script:IslGameMode) { Show-WdToast ('收到验证码 ' + (Get-WdOtpLatest) + ' · 点击面板可复制') 3000 }
             }
             if ($null -eq $script:IslLastClipCheck) { $script:IslLastClipCheck = $now }
-                if (($now - $script:IslLastClipCheck).TotalMilliseconds -ge 1200) {
-                    $script:IslLastClipCheck = $now
-                    if (Test-WdOtpClipboard) {
-                        $redraw = $true
-                        if (-not $script:IslGameMode) { Show-WdToast ('检测到验证码 ' + (Get-WdOtpLatest) + '（来自剪贴板）') 3000 }
-                    }
+            if (($now - $script:IslLastClipCheck).TotalMilliseconds -ge 1200) {
+                $script:IslLastClipCheck = $now
+                if (Test-WdOtpClipboard) {
+                    $redraw = $true
+                    if (-not $script:IslGameMode) { Show-WdToast ('检测到验证码 ' + (Get-WdOtpLatest) + '（来自剪贴板）') 3000 }
                 }
+            }
         }
 
         # AI 状态闪示过期
@@ -1778,9 +1792,7 @@ function Update-WdIsland {
                                 $tgt = 255
                             } else {
                                 if (-not $cursorIn) { $script:IslAltActive = $false }
-                                $tgt = [int]$script:WdCfg.island.fadeAlpha
-                                if ($tgt -lt 60) { $tgt = 60 }
-                                if ($tgt -gt 245) { $tgt = 245 }
+                                $tgt = Get-WdFadeAlpha
                             }
                         } else {
                             $script:IslAltActive = $false
@@ -1788,11 +1800,7 @@ function Update-WdIsland {
                     } elseif (-not $cursorIn) {
                         $b = $vr
                         $covered = [WdNative]::IsCoveredByOtherApp($b.Left, $b.Top, $b.Right, $b.Bottom, [uint32]$PID, $f.Handle)
-                        if ($covered) {
-                            $tgt = [int]$script:WdCfg.island.fadeAlpha
-                            if ($tgt -lt 60) { $tgt = 60 }
-                            if ($tgt -gt 245) { $tgt = 245 }
-                        }
+                        if ($covered) { $tgt = Get-WdFadeAlpha }
                     }
                 } catch { }
                 $script:IslPassiveCovered = [bool]($altCover -and $covered -and ($tgt -lt 255) -and -not ($script:IslAltActive -and $cursorIn))
@@ -2036,7 +2044,8 @@ function Start-WdIsland {
 
 function Stop-WdIsland {
     Stop-WdGlow -Immediate $true
-    try { if ($script:IslTimer) { $script:IslTimer.Stop() } } catch { }
+    try { if ($script:IslTimer) { $script:IslTimer.Stop(); $script:IslTimer.Dispose() } } catch { }
+    $script:IslTimer = $null
     try { if ($script:IslAiHost -and -not $script:IslAiHost.IsDisposed) { $script:IslAiHost.Close(); $script:IslAiHost.Dispose() } } catch { }
     $script:IslAiHost = $null
     $script:IslAiBox = $null
@@ -2075,6 +2084,9 @@ function Stop-WdIsland {
     try { if ($script:IslBufG) { $script:IslBufG.Dispose() } } catch { }
     try { if ($script:IslBuf) { $script:IslBuf.Dispose() } } catch { }
     $script:IslBufG = $null; $script:IslBuf = $null; $script:IslBufW = 0; $script:IslBufH = 0
+    try { if ($script:IslClipRegion) { $script:IslClipRegion.Dispose() } } catch { }
+    try { if ($script:IslClearBrush) { $script:IslClearBrush.Dispose() } } catch { }
+    $script:IslClipRegion = $null; $script:IslClipKey = ''; $script:IslClearBrush = $null
     try { if ((Initialize-WdNative) -and ('WdNative' -as [type])) { [WdNative]::DestroyDib() } } catch { }
 }
 
